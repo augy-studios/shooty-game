@@ -38,7 +38,7 @@
 //    modules, so every game draws offline. The recordings under /sounds/
 //    are precached too; the bowstring, wind and heartbeat are synthesised.
 
-const VERSION = "uwushooty-v12";
+const VERSION = "uwushooty-v13";
 
 const SHELL = `uwushooty-shell-${VERSION}`;
 

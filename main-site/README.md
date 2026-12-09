@@ -46,7 +46,7 @@ the browser and the server always agree on a match.
 | `replay.js` | The instant replay's clock and controls. |
 | `shot.js` | The replay's 4K picture: the caption band and the download, after stack-game's. |
 | `party.js` | Playing a friend: on one device, or on two over `net.js`. |
-| `net.js` | Pairing over PeerJS, STUN only, from `docs/STUN-p2p-spec.md`, after stack-game's and uwuPromptr's. |
+| `net.js` | Pairing over PeerJS, from `docs/STUN-p2p-spec.md`, after stack-game's and uwuPromptr's, with the guest's Cloudflare TURN fallback from `docs/CFTURN-p2p-spec.md`. |
 | `qr.js` | QR encoder for the join link, from uwuPromptr, so it works offline. |
 | `audio.js` | Every sound: the recordings, and the synthesised bowstring, wind and heartbeat. |
 | `tray.js` | The Edge Tray (`docs/edge-tray-spec.md`). |
@@ -219,9 +219,17 @@ chess-game's do, and opens offline once the site has been visited.
 **On this device.** Two names, and the device is passed between you; the
 intro gives a moment to hand it over when the shooter changes.
 
-**On two devices,** per `docs/STUN-p2p-spec.md`: STUN only, no TURN relay.
-**Both devices have to be on the same network**: the same wifi, or one
-sharing a hotspot with the other. PeerJS loads from cdnjs only when somebody
+**On two devices,** per `docs/STUN-p2p-spec.md` and
+`docs/CFTURN-p2p-spec.md`. The guest tries the direct path first (STUN
+only, 15 seconds). If that cannot open, it fetches short-lived Cloudflare
+TURN credentials from `/api/turn` and tries once more through the relay (20
+seconds), showing "Trying another route." meanwhile, and "Via relay." once
+connected through it. A code that needed the relay is remembered for the
+tab, so coming back to it goes straight to the relay. If the relay is
+unavailable (switched off, rate limited, offline), the guest says it could
+not reach the other device, exactly as before. The host is always STUN
+only. Same wifi, or a hotspot, is still best: it stays direct. To try the
+relay on purpose, add `&relay=1` to a join link. PeerJS loads from cdnjs only when somebody
 hosts or joins, and is never cached. One device hosts with a six character
 code, a link (`/join?id=CODE`) or a QR code, and the other joins. The match
 is the host's game and settings on a fresh seed. The host's device referees:
@@ -232,9 +240,12 @@ aim live.
 
 Matches with a friend never go on the leaderboard.
 
-**Privacy:** between two devices each learns the other's public IP
-address, as any peer-to-peer connection does, and PeerJS's broker sees peer
-ids and IP addresses, never the match. The privacy policy should say so.
+**Privacy:** between two devices on a direct path each learns the other's
+public IP address, as any peer-to-peer connection does, and PeerJS's broker
+sees peer ids and IP addresses, never the match. When the relay is used,
+Cloudflare carries the encrypted traffic and sees both devices' IP
+addresses and how much passes, never the match; the host then sees a
+Cloudflare address, not the guest's. The privacy policy should say so.
 
 ## Settings
 
@@ -280,6 +291,7 @@ anything in this directory.
 | `POST /api/game/submit` | `game_id, client_key, name, record` | `name, score, result, elapsed_ms, rank, best_score, total, matches, total_rank` |
 | `POST /api/leaderboard/name` | `name` | `name`, cleaned, or a `400` saying why not |
 | `GET /api/leaderboard` | `?game=archery\|darts\|hoops\|kicks&board=best\|total` | `game, board, entries`, cached 30 s |
+| `POST /api/turn` | `{}`, from this site only | `iceServers, ttl`: Cloudflare TURN credentials for 4 hours. `403` from another site, `503` off or not configured, `502` Cloudflare failed. Never cached |
 | `POST /api/replay/create` | `game_id, client_key, name?`, or `record, name?, played_at?` | `id`, for `/r/<id>` |
 | `GET /api/replay` | `?id=` | `record, name, verified, created_at, played_at`, cached a day |
 
@@ -300,3 +312,7 @@ deployments, since anything in this directory would otherwise be served.
 | --- | --- |
 | `SUPABASE_URL` | The shared uwuapps project. |
 | `SUPABASE_SERVICE_KEY` | Service role key. Server side only, never sent to a browser. |
+| `CF_TURN_KEY_ID` | Cloudflare TURN key ID. Without it, `/api/turn` answers 503 and pairing stays STUN only. |
+| `CF_TURN_API_TOKEN` | That key's API token. Server side only; only the credentials it makes leave `/api/turn`. |
+| `TURN_ALLOWED_ORIGINS` | Optional. Other origins, comma separated, allowed to use this `/api/turn` besides this site. |
+| `TURN_DISABLED` | Optional. Any value switches the relay off after a redeploy. |

@@ -7,7 +7,7 @@ match. Outdoors it sometimes rains, and on Hard it storms: everything is
 slippery, and the thunder does nobody's nerves any good. The computer in
 goal keeps goal the way real keepers face penalties, better the harder the
 difficulty, and every replay can be saved as a 4K picture. Play the bot at Easy, Medium or Hard, or a friend on the same
-device or the same wifi. Every match has a seed that can be copied and
+device or on another one, best on the same wifi. Every match has a seed that can be copied and
 played again, an instant replay that can be stepped through shot by shot,
 a replay link to share, and each game has its own leaderboards.
 
@@ -20,7 +20,7 @@ opened, it plays offline.
 | --- | --- |
 | `main-site/`, the PWA and its API (`main-site/api/`) | Vercel, root directory `main-site` |
 | Database, `uwushooty_*` tables | The shared uwuapps Supabase project |
-| Matches between two devices | Browser to browser over WebRTC. PeerJS's public broker introduces the devices; nothing of ours is in between |
+| Matches between two devices | Browser to browser over WebRTC. PeerJS's public broker introduces the devices. When they cannot reach each other directly, the guest relays through Cloudflare's TURN, with short-lived credentials from `/api/turn`; the relay carries only encrypted packets |
 
 There is nothing on the VPS.
 
@@ -37,21 +37,46 @@ main-site/       the site Vercel deploys, including api/
 `docs/` holds `uwuapps-theme.md` and `uwuapps-retrofit-time-mode.md` (the
 theme, with time-based mode), `update-bar-spec.md` (the update prompt),
 `edge-tray-spec.md` (the tray of buttons top right) and
-`STUN-p2p-spec.md` (two devices on one network). `main-site/README.md`
-covers the app itself.
+`STUN-p2p-spec.md` (two devices on one network) with
+`CFTURN-p2p-spec.md` (its Cloudflare TURN relay fallback).
+`main-site/README.md` covers the app itself.
 
 ## First setup
 
 1. Run every file in `migrations/`, in number order, in the Supabase SQL
    editor of the shared uwuapps project.
 2. On the Vercel project (root directory `main-site`), set the variables in
-   `main-site/.env.example`: `SUPABASE_URL` and `SUPABASE_SERVICE_KEY`.
-3. Add the domain `shooty.uwuapps.org` to the Vercel project.
-4. Deploy.
+   `main-site/.env.example`: `SUPABASE_URL` and `SUPABASE_SERVICE_KEY`,
+   and for the relay `CF_TURN_KEY_ID` and `CF_TURN_API_TOKEN` (a TURN key
+   from the Cloudflare dashboard, **Realtime > TURN Server**; best as
+   team-level shared variables linked to each project).
+3. In the Vercel project's **Firewall**, add the rate limit that guards the
+   relay's cost: if Request Path equals `/api/turn`, rate limit by IP to
+   30 requests per 60 seconds, and deny with 429.
+4. Add the domain `shooty.uwuapps.org` to the Vercel project.
+5. Deploy.
 
-Without the variables the site still plays in full; the API answers
-`not_configured`, every match says it is not scored, and shared replays
-use long links.
+Without the Supabase variables the site still plays in full; the API
+answers `not_configured`, every match says it is not scored, and shared
+replays use long links. Without the Cloudflare ones, `/api/turn` answers
+503 and two devices pair STUN only, as before the relay.
+
+## The relay, its cost and its off switch
+
+Cloudflare bills data it sends to clients: the first 1,000 GB a month is
+free, then $0.05 a GB. Only guests whose direct path failed use it, at
+about 80 MB a relayed guest-hour (20 snapshots a second), so the free
+allowance is about 12,000 relayed guest-hours a month. Watch usage in
+Cloudflare's dashboard, under Realtime. To stop it, fastest first:
+
+1. Delete or regenerate the TURN key in Cloudflare (**Realtime > TURN
+   Server**). Immediate; the app falls back to STUN only. To restore,
+   make a new key, update both variables in Vercel, and redeploy.
+2. Set `TURN_DISABLED=1` in Vercel and redeploy. Remove it and redeploy to
+   turn the relay back on.
+
+Credentials already handed out last their TTL (4 hours) unless the key is
+deleted. See `docs/CFTURN-p2p-spec.md`.
 
 ## Migrations
 
@@ -77,9 +102,10 @@ call the functions.
 node scripts/check-sw.mjs          # the worker only activates when asked
 node scripts/check-precache.mjs    # everything the app loads works offline
 node scripts/check-theme.mjs       # pre-paint script matches js/theme.js
-node scripts/check-p2p.mjs         # pairing is STUN only, no TURN relay
+node scripts/check-p2p.mjs         # no TURN server or key in the built output, STUN first
 node scripts/test-sim.mjs          # every game plays, ends, and replays to the same score
 node scripts/test-verify.mjs       # the API's check on a match, without a database
+node scripts/test-turn.mjs         # /api/turn's origin check and replies, without Cloudflare
 ```
 
 **If you change `js/sim.js`, any `js/sim-<game>.js`, `js/sim-shared.js`,

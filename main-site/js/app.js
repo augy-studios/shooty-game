@@ -95,7 +95,8 @@ function wireModals() {
 
 // /?watch=<token>: a whole match in the link.
 // /r/<id>: a short link to a replay the API stored.
-// /join?id=<code>: a match on this network to join.
+// /join?id=<code>: a match on another device to join. Adding &relay=1 skips
+// the direct attempt and goes straight through the relay, for testing it.
 function readLinks() {
   const params = new URLSearchParams(location.search);
   const short = location.pathname.match(/^\/r\/([A-Za-z0-9]{8})\/?$/);
@@ -103,6 +104,7 @@ function readLinks() {
     watch: params.get("watch"),
     short: short ? short[1] : null,
     join: location.pathname.replace(/\/$/, "") === "/join" ? params.get("id") : params.get("join"),
+    relay: params.get("relay") === "1",
   };
 }
 
@@ -141,7 +143,7 @@ function boot() {
   initLeaderboard({ currentGame });
   initSettings();
   initGame({ onFriend: openFriend });
-  initParty({ joinCode: links.join });
+  initParty({ joinCode: links.join, forceRelay: links.relay });
 
   // A replay link stays in the address while it is watched, so a reload
   // shows it again.

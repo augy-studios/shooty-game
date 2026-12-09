@@ -1,5 +1,10 @@
-// Playing a friend: on one device passed between you, or on two devices on
-// the same network, per docs/STUN-p2p-spec.md over js/net.js.
+// Playing a friend: on one device passed between you, or on two devices,
+// per docs/STUN-p2p-spec.md and docs/CFTURN-p2p-spec.md over js/net.js.
+//
+// A guest tries the direct path first. If it cannot open, the guest tries
+// once more through a Cloudflare TURN relay, showing "Trying another route"
+// meanwhile rather than a failure. A code that needed the relay is
+// remembered for the tab, so coming back to it goes straight to the relay.
 //
 // Over the network, one device hosts with a six character code, a link or
 // a QR code, and one other joins. The host's device is the referee: it
@@ -17,7 +22,10 @@
 //   host to guest   state { v, phase, match, names, settings, seed, snap },
 //                   full, old
 
-import { Host, Guest, generateCode, normaliseCode, isValidCode, CODE_LENGTH, PROTOCOL_VERSION } from "./net.js";
+import {
+  Host, Guest, generateCode, normaliseCode, isValidCode, CODE_LENGTH, PROTOCOL_VERSION,
+  getRelayIceServers, isRelayed, RELAY_TIMEOUT_MS,
+} from "./net.js";
 import { qrToSvg } from "./qr.js";
 import { newSeed, cleanSeed } from "./seed.js";
 import { GAMES, DIFFICULTIES, cleanGame, cleanDifficulty, cleanLength, cleanClock } from "./rules.js";
@@ -28,7 +36,9 @@ import { startMatch, startNetworkMatch, remoteShot, remoteLive, snapshot, applyS
 
 const HOST_CODE_KEY = "uwushooty.hostCode";
 const LAST_CODE_KEY = "uwushooty.lastCode";
+const RELAY_KEY = "uwushooty.relayCode"; // sessionStorage: the code that last needed the relay
 const STALE_MS = 2000;
+const PREFETCH_AFTER_MS = 5000;
 
 const $ = (id) => document.getElementById(id);
 
@@ -49,10 +59,39 @@ const P = {
   names: ["", ""],
   lastState: 0,
   retriedTaken: false,
+  mode: "direct", // guest: direct | relay, which attempt this is
+  relayed: false, // guest: the open link goes through the relay
 };
 
 let beat = null;
 let wakeLock = null;
+let attempts = 0; // counts guest attempts, so a stale one can tell
+let prefetch = null; // relay credentials being fetched while a slow direct attempt runs
+let prefetchTimer = null;
+
+const session = {
+  get(key) {
+    try {
+      return sessionStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key, value) {
+    try {
+      sessionStorage.setItem(key, value);
+    } catch {
+      // Storage blocked: nothing remembered.
+    }
+  },
+  remove(key) {
+    try {
+      sessionStorage.removeItem(key);
+    } catch {
+      // As above.
+    }
+  },
+};
 
 function cleanName(value, fallback) {
   if (typeof value !== "string") return fallback;
@@ -79,22 +118,27 @@ function statusText() {
   if (P.message) return P.message;
   switch (P.status) {
     case "connecting":
-      return P.role === "host" ? "Getting a code." : "Connecting.";
+      if (P.role === "host") return "Getting a code.";
+      return P.mode === "relay" ? "Trying another route." : "Connecting.";
     case "waiting":
       return "Waiting for the other device to join.";
     case "connected":
       if (P.role === "host") return P.phase === "playing" ? "Match under way." : `${P.guestName ?? "Your friend"} has joined. Start when you are both ready.`;
-      if (P.phase === "playing" && P.joined !== P.match) return "A match is under way. You are in the next one.";
-      return P.phase === "done" ? "Match over. Waiting for the host to start the next one." : "Connected. Waiting for the host to start.";
+      return guestConnectedText() + (P.relayed ? " Via relay." : "");
     case "dropped":
       return "The connection to the host dropped.";
     case "unreachable":
-      return "Could not reach the other device. Both have to be on the same network: join the same wifi, or turn on a hotspot on one and join it from the other. Check the code is still the one on screen.";
+      return "Could not reach the other device. Try joining the same wifi, or turn on a hotspot on one and join it from the other. Check the code is still the one on screen.";
     case "stale":
       return "The connection looks stale. Waiting to hear from the host.";
     default:
       return "";
   }
+}
+
+function guestConnectedText() {
+  if (P.phase === "playing" && P.joined !== P.match) return "A match is under way. You are in the next one.";
+  return P.phase === "done" ? "Match over. Waiting for the host to start the next one." : "Connected. Waiting for the host to start.";
 }
 
 function render() {
@@ -285,7 +329,7 @@ const hostHooks = {
 
 /* ---- joining ---- */
 
-async function join(input) {
+async function join(input, { forceRelay = false } = {}) {
   const code = normaliseCode(input);
   if (!isValidCode(code)) {
     P.status = "error";
@@ -295,37 +339,98 @@ async function join(input) {
     setTimeout(() => $("joinInput").classList.remove("shake"), 320);
     return;
   }
-  P.guest?.close();
   P.role = "guest";
   P.code = code;
   P.message = "";
   P.phase = "lobby";
   P.settings = null;
+  prefetch = null;
+  sheetsParty();
+  holdScreen();
+  // Straight to the relay if this code needed it last time in this tab.
+  const relayFirst = forceRelay || session.get(RELAY_KEY) === code;
+  await attempt(relayFirst ? "relay" : "direct");
+}
+
+// One attempt at reaching the host: direct (STUN only) or through the relay.
+async function attempt(mode) {
+  const token = ++attempts;
+  P.mode = mode;
+  P.relayed = false;
+  clearTimeout(prefetchTimer);
+  const old = P.guest;
+  P.guest = null; // first, so the old one's closing status is ignored
+  old?.close();
+
+  let iceServers; // left out: STUN only
+  if (mode === "relay") {
+    P.status = "connecting";
+    P.message = "";
+    render();
+    iceServers = await (prefetch || getRelayIceServers());
+    prefetch = null;
+    if (token !== attempts || P.role !== "guest") return; // left, or joined again, meanwhile
+    if (!iceServers) {
+      // The relay is unavailable: say what the STUN-only build says.
+      P.status = "unreachable";
+      render();
+      return;
+    }
+  }
+
   const guest = new Guest();
   P.guest = guest;
   guest.addEventListener("status", ({ detail }) => {
-    if (guest !== P.guest) return;
-    P.status = detail.status;
-    P.message = detail.status === "error" ? detail.message : "";
-    if (detail.status === "connected") {
-      P.lastState = performance.now();
-      guest.send({ type: "hello", v: PROTOCOL_VERSION, name: myName() });
-    }
-    render();
+    if (guest === P.guest) onGuestStatus(guest, detail);
   });
-  guest.addEventListener("message", ({ detail: { message } }) => onGuestMessage(message));
-  sheetsParty();
+  guest.addEventListener("message", ({ detail: { message } }) => {
+    if (guest === P.guest) onGuestMessage(message);
+  });
   render();
-  holdScreen();
   try {
-    await guest.connect(code, { name: myName() });
-    store.set(LAST_CODE_KEY, code);
+    await guest.connect(P.code, { name: myName() }, { iceServers, timeoutMs: mode === "relay" ? RELAY_TIMEOUT_MS : undefined });
+    if (guest === P.guest) store.set(LAST_CODE_KEY, P.code);
   } catch {
+    if (guest !== P.guest) return;
     P.status = "error";
     P.message = "Could not load pairing. Check your connection.";
     render();
   }
   startBeat();
+}
+
+function onGuestStatus(guest, detail) {
+  // Warm the relay's credentials while a slow direct attempt still runs.
+  if (detail.status === "connecting" && P.mode === "direct") {
+    clearTimeout(prefetchTimer);
+    prefetchTimer = setTimeout(() => {
+      if (P.mode === "direct" && guest === P.guest && guest.status === "connecting") prefetch = getRelayIceServers();
+    }, PREFETCH_AFTER_MS);
+  }
+  if (detail.status !== "connecting") clearTimeout(prefetchTimer);
+
+  // The direct path failed: one more try, through the relay, never more.
+  // Only unreachable does this; a wrong code or a broker error would fail
+  // through the relay too. The user sees "connecting" throughout.
+  if (detail.status === "unreachable" && P.mode === "direct") {
+    attempt("relay");
+    return;
+  }
+
+  P.status = detail.status;
+  P.message = detail.status === "error" ? detail.message : "";
+  if (detail.status === "connected") {
+    if (P.mode === "relay") session.set(RELAY_KEY, P.code);
+    else session.remove(RELAY_KEY);
+    P.lastState = performance.now();
+    guest.send({ type: "hello", v: PROTOCOL_VERSION, name: myName() });
+    isRelayed(guest.link).then((relayed) => {
+      if (guest !== P.guest || P.relayed === relayed) return;
+      P.relayed = relayed;
+      render();
+    });
+  }
+  render();
 }
 
 function cleanSettings(s) {
@@ -335,9 +440,12 @@ function cleanSettings(s) {
 
 function onGuestMessage(message) {
   if (message.type === "full") {
+    // Closed first: its idle status would otherwise wipe the message.
+    const guest = P.guest;
+    P.guest = null;
+    guest?.close();
     P.status = "error";
     P.message = "Someone is already playing this device.";
-    P.guest?.close();
     render();
     return;
   }
@@ -413,6 +521,9 @@ function leave() {
   if (P.role === "guest") {
     P.guest?.leave();
     store.remove(LAST_CODE_KEY);
+    session.remove(RELAY_KEY);
+    clearTimeout(prefetchTimer);
+    prefetch = null;
   }
   if (P.role === "host") stopHosting();
   P.guest = null;
@@ -422,6 +533,8 @@ function leave() {
   P.phase = "lobby";
   P.joined = 0;
   P.guestName = null;
+  P.mode = "direct";
+  P.relayed = false;
   releaseScreen();
   render();
 }
@@ -454,7 +567,7 @@ export function openFriend(game = currentGame()) {
   sheets("friend");
 }
 
-export function initParty({ joinCode = null } = {}) {
+export function initParty({ joinCode = null, forceRelay = false } = {}) {
   $("friendBtnTray").addEventListener("click", () => openFriend());
   $("friendBackBtn").addEventListener("click", () => showSetup(currentGame()));
   $("localForm").addEventListener("submit", (e) => {
@@ -501,7 +614,7 @@ export function initParty({ joinCode = null } = {}) {
   const initial = normaliseCode(joinCode) || "";
   if (initial) {
     $("joinInput").value = initial;
-    join(initial);
+    join(initial, { forceRelay });
   } else if (normaliseCode(remembered)) {
     $("joinInput").value = normaliseCode(remembered);
   }
