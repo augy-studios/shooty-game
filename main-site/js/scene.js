@@ -372,11 +372,21 @@ export async function useWorld(id) {
 export const world = () => current;
 
 // Draws the current world as it is at `info`.
+//
+// A world may have a beforeRender(info) of its own, called once a frame
+// after update(info) and before the picture is drawn, for passes that are
+// not the picture: the bowling alley draws live views of the other lanes
+// into small 2D canvases this way, into a corner of this renderer's canvas
+// that the frame then draws over. It has to leave the renderer's viewport,
+// scissor and target as it found them, and is skipped while capture() is
+// drawing a picture. The other worlds have none.
+let capturing = false;
 export function render(info) {
   if (!renderer || !current) return;
   // A match for another game while its world is still loading.
   if (info.state && current.module?.id !== info.state.settings.game) return;
   current.update(info);
+  if (!capturing) current.beforeRender?.(info);
   const p = usePost();
   if (p) {
     p.scenePass.scene = current.scene;
@@ -443,9 +453,11 @@ export function capture(info, { long = 3840, maxPixels = 3840 * 2160 } = {}, ban
     }
     const skipUpdate = current.update;
     current.update = () => {};
+    capturing = true;
     try {
       render(info);
     } finally {
+      capturing = false;
       current.update = skipUpdate;
     }
     const copy = document.createElement("canvas");

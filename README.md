@@ -106,6 +106,7 @@ node scripts/check-precache.mjs    # everything the app loads works offline
 node scripts/check-theme.mjs       # pre-paint script matches js/theme.js
 node scripts/check-p2p.mjs         # no TURN server or key in the built output, STUN first
 node scripts/test-sim.mjs          # every game plays, ends, and replays to the same score
+node scripts/test-lanes.mjs        # bowling parties of 2 to 10 on 1 to 10 lanes replay and pack
 node scripts/test-verify.mjs       # the API's check on a match, without a database
 node scripts/test-turn.mjs         # /api/turn's origin check and replies, without Cloudflare
 ```

@@ -34,6 +34,7 @@ the browser and the server always agree on a match.
 | `sim-shared.js` | The weather, the wind, the sway of a hand, the arm tiring, and the pressure on a shot. |
 | `sim.js` | A match as data: turns, the bot's turns, timing, points, and playing a record back. |
 | `sim-archery.js`, `sim-darts.js`, `sim-hoops.js`, `sim-kicks.js`, `sim-bowling.js` | Each game's rules, sizes, bot and flight; bowling's ball down the lane and every pin on the deck. |
+| `lanes.js` | A bowling party: two to ten players on one to ten lanes, every lane a match of its own on the one clock, and the standings across them. |
 | `record.js` | A match as it is kept, sent and shared, and the token a long replay link carries. |
 | `scene.js` | The three.js stage, its materials and outlines, the light, the wind's motes (soft round dots on High), High graphics' post-processing (MSAA, god rays, bloom, SMAA), and the 4K capture. |
 | `godrays.js` | High graphics' god rays, after stack-game's: light shafts fanning out of the open sky past the trees, clouds and goal, towards the sun, and a lens flare over them; faint at dusk, nearly gone in the rain, none indoors. |
@@ -108,9 +109,11 @@ sweeps across the deck, which is how most of a strike's pins go down; one
 pushed less wobbles and stays up; fallen pins slide, spin, come off the
 kickbacks and drop into the pit. The pocket (a hooking ball into the 1 and
 3 pins) strikes most often, and wider with a heavier ball. A gutter guide
-can be put up for the match in the game's panel: rails come up out of both
-gutters and the ball comes off them, and every pin counts eight instead of
-ten. After every ball the pinsetter's sweep comes down, clears the fallen
+is each player's own: rails come up out of both gutters for that player's
+balls and the ball comes off them, and every pin counts eight instead of
+ten. Against the bot it is set in the game's panel and the bot bowls
+without it; with friends each player sets their own, and the rails go up
+and down between balls. After every ball the pinsetter's sweep comes down, clears the fallen
 pins into the pit, and the table respots the pins left standing or sets a
 fresh rack, while the ball comes back up the return.
 
@@ -241,7 +244,21 @@ chess-game's do, and opens offline once the site has been visited.
 ## Playing a friend
 
 **On this device.** Two names, and the device is passed between you; the
-intro gives a moment to hand it over when the shooter changes.
+intro gives a moment to hand it over when the shooter changes. At Bowling
+each name has its own gutter guide.
+
+**A bowling party,** online: up to ten players, the host, up to nine
+friends who join by the code, and bots the host adds, each bot with its own
+difficulty (its ball and how well it bowls). Every person bowls the host's
+ball. The host picks how many lanes, one to ten: players are spread across
+them evenly in seat order, and the host can move anyone to another lane.
+Players on a lane take turns frame by frame, and every lane bowls at once,
+each on the one clock (`js/lanes.js`). Your lane fills the screen and every
+other lane plays live in a small view along the edge; tap one to watch it,
+and the view comes back to your lane for your turn. The party ends when the
+last lane finishes, ranked by bowling score across every lane. Its replay
+plays every lane, and shares like any other. The other games stay two
+players.
 
 **On two devices,** per `docs/STUN-p2p-spec.md` and
 `docs/CFTURN-p2p-spec.md`. The guest tries the direct path first (STUN
@@ -287,7 +304,7 @@ Kept in this browser, after MRT Station Guesser's:
 | Graphics | High | High draws through post-processing: 4x MSAA, god rays and a lens flare from the sky outdoors, a soft bloom on anything brighter than white (lightning above all), and SMAA. Low draws one pixel per CSS pixel, no shadows and no post-processing. |
 
 Each game's difficulty, length and shot clock are remembered too, and
-Bowling's gutter guide.
+your own gutter guide at Bowling (and each name's, on one device).
 
 ## Leaderboards
 

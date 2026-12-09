@@ -11,9 +11,12 @@
 // still play by them: dry.
 // 3: the hoop stays still on Hard (js/sim-hoops.js). Records played by
 // rules 1 and 2 still play by them: on Hard it drifts.
-export const RULES_VERSION = 3;
+// 4: bowling's gutter guide is each player's own (js/sim-bowling.js): the
+// bot bowls without it, and at a party each player has theirs up or not.
+// Records played by rules 3 still play by them: up for both.
+export const RULES_VERSION = 4;
 // Every version a record may say it was played by.
-export const READABLE_RULES = [1, 2, 3];
+export const READABLE_RULES = [1, 2, 3, 4];
 
 export const GAME_IDS = ["archery", "darts", "hoops", "kicks", "bowling"];
 

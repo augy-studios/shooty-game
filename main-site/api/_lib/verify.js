@@ -19,8 +19,10 @@ const CLOCK_SLACK_MS = 3000;
 // More than this many shots quicker than a hand can make them is a script.
 const MAX_QUICK = 2;
 
-export function readRecord(value) {
-  const record = cleanRecord(value);
+// A record from a request. A bowling party with lanes only where asked
+// for: a stored replay takes one, the leaderboard never does.
+export function readRecord(value, { lanes = false } = {}) {
+  const record = cleanRecord(value, { lanes });
   if (!record) throw new HttpError(400, "bad_record", "That match could not be read.");
   return record;
 }

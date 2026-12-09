@@ -761,6 +761,88 @@ body {
 .seat-state { color: var(--muted-strong); font-size: 0.8rem; }
 .seat-score { font-variant-numeric: tabular-nums; }
 
+/* A bowling party: the lanes, a bot and a lane count to add, and each seat
+   with what it bowls with and what the host or the player can change. */
+.party-controls {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.lane-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.step-btn {
+  width: 40px;
+  padding: 8px 0;
+  font-size: 1.1rem;
+  line-height: 1;
+}
+.step-btn:disabled, #addBotBtn:disabled, #partyStartBtn:disabled { opacity: 0.45; cursor: not-allowed; }
+.lane-count {
+  min-width: 1.6em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--brand-ink);
+}
+.lane-group { list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.lane-title {
+  font-size: 0.8rem;
+  text-align: left;
+  color: var(--muted-strong);
+  padding-left: 4px;
+}
+.seat-list .seat-list { margin-bottom: 4px; }
+.seat { flex-wrap: wrap; row-gap: 6px; padding: 8px 10px; }
+.seat-opts {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.seat-chip {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted-strong);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.seat-pick {
+  flex: 0 1 auto;
+  padding: 4px 8px;
+  font-size: 0.8rem;
+  border-radius: 10px;
+}
+.seat-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  color: var(--ink);
+}
+.seat-x svg { width: 16px; height: 16px; }
+.guide-btn {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  font-size: 0.75rem;
+  border-radius: 999px;
+  min-height: 32px;
+}
+.guide-btn[aria-checked="false"] { background: var(--surface); }
+
+/* Two people on one device: each name with their own gutter guide. */
+.local-names { flex-direction: column; }
+.local-row { display: flex; align-items: center; gap: 8px; width: 100%; }
+.local-row .guide-btn { min-width: 5.6em; min-height: 40px; }
+
 /* ---- the result and the replay ---- */
 .result { padding-top: 14px; gap: 10px; }
 @media (max-width: 899px) {
@@ -1228,4 +1310,211 @@ body {
     transition-delay: 0s !important;
   }
   .chip.warn, .tap-hint, .nerve-heart, .callout, .weather-chip.storm .weather-icon { animation: none; }
+}
+
+/* ---- a bowling party: the lane board, the other lanes, the standings ---- */
+.lane-board {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 230px;
+  max-width: min(92vw, 480px);
+  padding: 6px 10px 8px;
+  border-radius: 16px;
+  background: var(--surface-strong);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  border: 1px solid var(--surface-border);
+  box-shadow: var(--shadow);
+}
+.lb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.lb-mode {
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted-strong);
+  white-space: nowrap;
+}
+.lb-toggle {
+  pointer-events: auto;
+  padding: 1px 10px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--surface-border);
+  font-size: 0.75rem;
+  color: var(--brand-ink);
+}
+.lb-toggle[aria-expanded="true"] { background: var(--brand-fill); color: var(--on-brand); }
+.lb-players,
+.lb-standings { list-style: none; }
+.lb-players {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+}
+.lb-p {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 2px 9px;
+  border-radius: 10px;
+  background: var(--surface);
+  transition: background 0.2s ease;
+}
+.lb-p.me { box-shadow: inset 0 -3px 0 var(--brand-ink); }
+.lb-p.up { background: var(--brand-fill); }
+.lb-p.up .lb-name,
+.lb-p.up .lb-score { color: var(--on-brand); }
+.lb-name {
+  max-width: 7em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.78rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.lb-score {
+  font-size: 1.25rem;
+  line-height: 1.1;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.lb-standings {
+  display: grid;
+  gap: 1px;
+  padding-top: 4px;
+  border-top: 1px solid var(--surface-border);
+  font-size: 0.8rem;
+  color: var(--ink);
+}
+.lb-standings li {
+  display: grid;
+  grid-template-columns: 1.6em minmax(0, 1fr) 2.2em 3em;
+  gap: 6px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.lb-standings li.here { background: var(--surface); }
+.lb-standings li.me { color: var(--brand-ink); }
+.st-nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.st-ln { color: var(--muted-strong); }
+.st-sc { text-align: right; }
+.chip-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  color: var(--brand-ink);
+}
+
+/* The other lanes, live, along the foot of the screen between the two round
+   buttons. A tile is a small picture with the lane, the bowler and the
+   scores over it. */
+.mini-strip {
+  position: fixed;
+  z-index: 12;
+  left: var(--strip-left, calc(var(--edge-left) + 66px));
+  right: calc(var(--edge) + 66px);
+  bottom: var(--strip-bottom, var(--bottom));
+  display: flex;
+  justify-content: safe center;
+  gap: 8px;
+  padding: 3px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior: contain;
+  touch-action: pan-x;
+  scrollbar-width: thin;
+}
+.mini-strip.by-sheet {
+  left: var(--strip-left, var(--edge-left));
+  right: var(--edge);
+}
+.mini {
+  position: relative;
+  flex: 0 0 116px;
+  height: 80px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--surface-strong);
+  border: 2px solid var(--surface-border);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.mini.mine { box-shadow: 0 0 0 2px var(--brand-ink), var(--shadow); }
+.mini.bowling { border-color: var(--brand-fill-strong); }
+.mini-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.mini-lane {
+  position: absolute;
+  top: 4px;
+  left: 5px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--surface-strong);
+  font-size: 0.68rem;
+  line-height: 1.5;
+}
+.mini-cap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 6px 3px;
+  background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 88%, transparent));
+}
+.mini-who,
+.mini-scores {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mini-who { font-size: 0.76rem; color: var(--ink); }
+.mini.bowling .mini-who { color: var(--brand-ink); }
+.mini-scores { font-size: 0.66rem; color: var(--muted-strong); }
+
+/* The result's standings. */
+.standings-table {
+  width: 100%;
+  display: grid;
+  gap: 2px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 0.85rem;
+}
+.st-row {
+  display: grid;
+  grid-template-columns: 1.8em minmax(0, 1fr) 2.6em 3em 4.4em;
+  gap: 6px;
+  align-items: center;
+  padding: 1px 4px;
+  border-radius: 6px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.st-row .st-who { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-head { color: var(--muted-strong); font-size: 0.75rem; }
+.st-row.me { background: var(--brand-fill); color: var(--on-brand); }
+
+@media (max-width: 720px) {
+  .lane-board { min-width: 0; max-width: calc(100vw - var(--edge-left) - var(--tray-room)); }
+  .lb-name { max-width: 5.5em; }
 }

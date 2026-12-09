@@ -5,9 +5,12 @@
 //
 // It holds nothing but a clock over a finished match; js/game.js draws the
 // match at whatever moment the clock says, aim and sway and all, so a
-// player can see exactly where a shot went wrong.
+// player can see exactly where a shot went wrong. A bowling party is a
+// match on every lane at once: the clock runs to the last lane's end, a
+// step is any lane's turn, and the label follows the lane showing.
 
 import { GAMES } from "./rules.js";
+import { lanesOver } from "./lanes.js";
 import { hydrateIcons, store } from "./ui.js";
 
 const SPEEDS = [0.5, 1, 2, 4];
@@ -19,6 +22,8 @@ const $ = (id) => document.getElementById(id);
 
 export function createReplay({ describe }) {
   let state = null;
+  let lanes = null;
+  let view = 0;
   let t = 0;
   let playing = false;
   let speed = 1;
@@ -47,7 +52,8 @@ export function createReplay({ describe }) {
 
   function syncLabel() {
     if (!state) return;
-    const turns = state.turns;
+    const shown = lanes ? lanes[view].state : state;
+    const turns = shown.turns;
     let i = -1;
     for (let k = turns.length - 1; k >= 0; k--) {
       if (turns[k].start <= t) {
@@ -56,9 +62,10 @@ export function createReplay({ describe }) {
       }
     }
     let text;
-    if (state.over && t >= state.over.at) text = describe.end(state);
+    const over = lanes ? lanesOver(lanes) : state.over;
+    if (over && t >= over.at) text = describe.end(shown);
     else if (i < 0) text = `${GAMES[state.settings.game].label}: the first shot.`;
-    else text = describe.turn(state, turns[i], t);
+    else text = describe.turn(shown, turns[i], t);
     if (text !== label) {
       label = text;
       $("rpLabel").textContent = text;
@@ -100,10 +107,17 @@ export function createReplay({ describe }) {
 
   // A finished match. It shows its end until play is pressed, or until
   // start() if the replay plays by itself.
-  function load(finished) {
+  function load(finished, party = null) {
+    lanes = party;
     state = finished;
-    steps = finished.turns.map((turn) => turn.start);
-    end = (finished.over?.at ?? finished.t) + TAIL_MS;
+    view = 0;
+    if (lanes) {
+      steps = [...new Set(lanes.flatMap((lane) => lane.state.turns.map((turn) => turn.start)))].sort((a, b) => a - b);
+      end = (lanesOver(lanes)?.at ?? Math.max(...lanes.map((lane) => lane.state.t))) + TAIL_MS;
+    } else {
+      steps = finished.turns.map((turn) => turn.start);
+      end = (finished.over?.at ?? finished.t) + TAIL_MS;
+    }
     setPlaying(false);
     seek(end);
   }
@@ -113,8 +127,15 @@ export function createReplay({ describe }) {
     setPlaying(true);
   }
 
+  // The lane the label describes, for a bowling party.
+  function setView(lane) {
+    view = lane;
+    syncLabel();
+  }
+
   function clear() {
     state = null;
+    lanes = null;
     setPlaying(false);
   }
 
@@ -156,6 +177,10 @@ export function createReplay({ describe }) {
     toggle,
     stepBack,
     stepForward,
+    setView,
+    get lanes() {
+      return lanes;
+    },
     get state() {
       return state;
     },

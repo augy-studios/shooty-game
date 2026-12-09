@@ -7,7 +7,7 @@ import { initSettings } from "./settings.js";
 import { initGame, openShared, showMenu, toast, currentGame } from "./game.js";
 import { initParty, openFriend } from "./party.js";
 import { unpackRecord, cleanRecord } from "./record.js";
-import { runRecord } from "./sim.js";
+import { playRecord } from "./lanes.js";
 import { api } from "./api.js";
 
 /* Theme modal, per docs/uwuapps-theme.md section 6. */
@@ -109,19 +109,20 @@ function readLinks() {
 }
 
 function watch(record, meta = {}) {
-  const run = record ? runRecord(record) : { error: "bad" };
+  const run = record ? playRecord(record) : { error: "bad" };
   if (run.error) {
     toast("That replay link is broken.");
     return false;
   }
-  openShared({ record, state: run.state, ...meta });
+  // A bowling party with lanes comes as every lane's match (run.lanes).
+  openShared({ record, state: run.state ?? null, lanes: run.lanes ?? null, ...meta });
   return true;
 }
 
 async function openShort(id) {
   try {
     const data = await api.replay(id);
-    const record = cleanRecord(data.record);
+    const record = cleanRecord(data.record, { lanes: true });
     const played = Date.parse(data.played_at ?? data.created_at ?? "");
     if (watch(record, { name: data.name ?? null, verified: data.verified === true, id, playedAt: Number.isFinite(played) ? played : null })) return true;
   } catch (err) {

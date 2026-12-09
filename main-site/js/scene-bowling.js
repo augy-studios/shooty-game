@@ -1,7 +1,12 @@
 // The bowling alley: a regulation ten-pin lane, lit from the ceiling the
-// way a real house is, with six more lanes beside it, a masking unit over
-// the pin deck, and a pinsetter that sweeps the deadwood into the pit and
-// puts the pins back after every ball. Everything is indoors: no sun, no
+// way a real house is, in a hall of thirteen of them, a masking unit over
+// each pin deck, and a pinsetter that sweeps the deadwood into the pit and
+// puts the pins back after every ball. A party's lanes (up to ten, all
+// bowling at once) take the middle of the hall, each with its own ball,
+// pins, pinsetter, gutter rails and monitor; the camera is over the one on
+// show and glides to another when it changes, and the others are drawn live
+// into small tiles for the game's HUD (see beforeRender). Any other match is
+// on the middle lane, as it always was; the lanes at the ends stand idle. Everything is indoors: no sun, no
 // sky, only the alley's own lights (ceiling panels, a bright light over
 // the deck, the glow of the scoring monitor). In dark mode it is cosmic
 // bowling: house lights down, a blacklight purple wash, neon on every edge
@@ -39,22 +44,32 @@ import {
   RELEASE_Z, MAX_X, BUMPER_X, BUMPER_Z, SPOTS, pinAt, PIN_SAMPLE_MS, marks, bowling,
 } from "./sim-bowling.js";
 
-const PLAYER = [0xe2464f, 0x1f8fd6];
-const PLAYER_CSS = ["#e2464f", "#1f8fd6"];
+// A player's colour, by their place on the lane: the first two are the red
+// and blue of a pair, and a lane can hold up to ten. It is their ball, their
+// row on the monitor and the dot where the aim starts.
+const PLAYER = [0xe2464f, 0x1f8fd6, 0x8e5bd9, 0xe0b82a, 0x1fb5b0, 0xd9558f, 0x7bbf3a, 0x6c7a89, 0xc5683a, 0x4a5fd1];
+const PLAYER_CSS = PLAYER.map((c) => `#${c.toString(16).padStart(6, "0")}`);
 const HOUSE = [0x2f9a72, 0xe58a2b];
 const FONT = 'Jua, "Segoe UI", Arial, sans-serif';
 
 const TAU = Math.PI * 2;
 const IN = 0.0254;
-// Lane centre to lane centre, and the lanes drawn either side of ours.
+// Lane centre to lane centre. The hall has thirteen lanes; a match's lanes
+// (up to ten) take the middle of them and the rest stand idle at the ends.
 const PITCH = 2.224;
-const LANES = [-3, -2, -1, 0, 1, 2, 3];
+const SLOTS = 13;
+const MID = 6;
+const MAX_LIVE = 10;
+const LANES = Array.from({ length: SLOTS }, (_, k) => k - MID);
+// Where a hall lane's middle is, in game x.
+const laneX = (slot) => (slot - MID) * PITCH;
 // Where the approach starts, the wall behind the seats, the ceiling, and
 // the side walls of the hall.
 const FLOOR_Z = -4.6;
 const BACK_Z = -9.8;
 const CEIL = 3.9;
-const WALL_X = 3.5 * PITCH + 0.9;
+const OUTER = (SLOTS / 2) * PITCH;
+const WALL_X = OUTER + 0.9;
 // The masking unit's front face and the underside of it over the deck.
 const HOOD_Z = HEAD_Z - 0.9;
 const HOOD_Y = 1.62;
@@ -78,6 +93,17 @@ const RETURN_DONE = 3000;
 const RACK_Y = 0.78;
 const RACK_REST = [-3.93, -3.71, -3.49];
 const CAM_STEP = 1000 / 60;
+// Easing the camera from one lane to the next, ms.
+const VIEW_MS = 400;
+// The mini views of the other lanes: how often each is redrawn at the
+// least, how many go in one frame, and how much bigger than its tile it is
+// drawn (and shrunk back, which smooths it).
+const MINI_EVERY = { high: 70, low: 130 };
+const MINI_PER_FRAME = { high: 2, low: 1 };
+const MINI_SCALE = { high: 1.5, low: 1 };
+// What a mini's camera keeps in view: half a height and half a width, metres.
+const MINI_HALF_H = 1.0;
+const MINI_HALF_W = 1.5;
 
 const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, u) => a + (b - a) * u;
@@ -207,11 +233,15 @@ const HOLES = [
   { u: 512 - 56, v: 256 + 25, r: 15 },
   { u: 512 + 96, v: 256, r: 17 },
 ];
-function ballTexture(hex, seed) {
+function ballTexture(hex, seed, size = 1) {
   const base = new THREE.Color(hex);
   const hsl = { h: 0, s: 0, l: 0 };
   base.getHSL(hsl);
-  return tex(1024, 512, (g, w, h) => {
+  return tex(1024 * size, 512 * size, (g) => {
+    // Drawn on a 1024 by 512 page whatever its size, so the holes land.
+    const w = 1024;
+    const h = 512;
+    g.scale(size, size);
     const r = rng(seed);
     g.fillStyle = `hsl(${hsl.h * 360},${Math.round(hsl.s * 80)}%,${Math.round(hsl.l * 55)}%)`;
     g.fillRect(0, 0, w, h);
@@ -443,7 +473,9 @@ function idleScreen() {
 
 /* ---- the scoreboard ---- */
 
-function drawBoard(g, w, h, board, count, cur) {
+// One lane's monitor: a row for each player on it (two at a pair's lane, up
+// to ten when everybody shares one), the frames across.
+function drawBoard(g, w, h, board, count, cur, label = "", names = null) {
   const grd = g.createLinearGradient(0, 0, 0, h);
   grd.addColorStop(0, "#0b1233");
   grd.addColorStop(1, "#1d0f40");
@@ -453,28 +485,30 @@ function drawBoard(g, w, h, board, count, cur) {
   g.textAlign = "left";
   g.fillStyle = "#ffffff";
   g.font = `bold 40px ${FONT}`;
-  g.fillText("uwuShooty LANES", 30, 40);
+  g.fillText(label ? `uwuShooty  ${label}` : "uwuShooty LANES", 30, 40);
   g.textAlign = "right";
   g.fillStyle = "#ffe14d";
   g.font = `bold 34px ${FONT}`;
   g.fillText(cur ? `FRAME ${cur.frame + 1}` : "READY", w - 30, 40);
+  const n = board.scores.length;
   const x0 = 24;
   const y0 = 82;
   const nameW = 120;
   const cell = (w - x0 * 2 - nameW) / (count + 0.6);
-  const rowH = (h - y0 - 22) / 2;
-  for (let p = 0; p < 2; p++) {
+  const rowH = (h - y0 - 22) / n;
+  for (let p = 0; p < n; p++) {
     const y = y0 + p * rowH;
     const active = cur && cur.player === p;
-    g.fillStyle = PLAYER_CSS[p];
+    g.fillStyle = PLAYER_CSS[p % PLAYER_CSS.length];
     g.globalAlpha = active ? 1 : 0.7;
-    g.fillRect(x0, y + 4, nameW - 8, rowH - 12);
+    g.fillRect(x0, y + 3, nameW - 8, rowH - 6);
     g.globalAlpha = 1;
     g.fillStyle = "#ffffff";
     g.textAlign = "center";
-    g.font = `bold 40px ${FONT}`;
-    g.fillText(`P${p + 1}`, x0 + (nameW - 8) / 2, y + rowH * 0.32);
-    g.font = `bold 54px ${FONT}`;
+    g.font = `bold ${Math.round(Math.min(40, rowH * 0.34))}px ${FONT}`;
+    const name = names?.[p] ? String(names[p]).slice(0, rowH > 90 ? 7 : 9) : `P${p + 1}`;
+    g.fillText(name, x0 + (nameW - 8) / 2, y + rowH * 0.32);
+    g.font = `bold ${Math.round(Math.min(54, rowH * 0.42))}px ${FONT}`;
     g.fillText(String(board.scores[p]), x0 + (nameW - 8) / 2, y + rowH * 0.7);
     for (let k = 0; k < count; k++) {
       const last = k === count - 1;
@@ -482,30 +516,30 @@ function drawBoard(g, w, h, board, count, cur) {
       const cx = x0 + nameW + k * cell;
       const hot = active && cur.frame === k;
       g.fillStyle = hot ? "rgba(255,255,255,0.2)" : "rgba(255,255,255,0.06)";
-      g.fillRect(cx + 2, y + 4, cw - 4, rowH - 12);
-      g.strokeStyle = hot ? PLAYER_CSS[p] : "#3c4585";
+      g.fillRect(cx + 2, y + 3, cw - 4, rowH - 6);
+      g.strokeStyle = hot ? PLAYER_CSS[p % PLAYER_CSS.length] : "#3c4585";
       g.lineWidth = hot ? 5 : 2;
-      g.strokeRect(cx + 2, y + 4, cw - 4, rowH - 12);
+      g.strokeRect(cx + 2, y + 3, cw - 4, rowH - 6);
       const f = board.frames[p][k] ?? [];
       const mk = marks(f, last);
       const nb = last ? 3 : 2;
-      const bw = Math.min(46, cw / (nb + 0.6));
+      const bw = Math.min(46, cw / (nb + 0.6), rowH * 0.42);
       g.font = `bold ${Math.round(bw * 0.78)}px ${FONT}`;
       for (let j = 0; j < nb; j++) {
         const bx = cx + cw - 6 - (nb - j) * bw;
         g.strokeStyle = "#5a63b0";
         g.lineWidth = 2;
-        g.strokeRect(bx, y + 10, bw, bw);
+        g.strokeRect(bx, y + 7, bw, bw);
         if (mk[j]) {
           g.fillStyle = mk[j] === "X" || mk[j] === "/" ? "#ffe14d" : "#ffffff";
-          g.fillText(mk[j], bx + bw / 2, y + 10 + bw * 0.54);
+          g.fillText(mk[j], bx + bw / 2, y + 7 + bw * 0.54);
         }
       }
       const total = board.totals[p][k];
       if (total !== undefined) {
         g.fillStyle = "#ffffff";
-        g.font = `bold ${Math.round(Math.min(cw * 0.46, 58))}px ${FONT}`;
-        g.fillText(String(total), cx + cw / 2, y + rowH * 0.74);
+        g.font = `bold ${Math.round(Math.min(cw * 0.46, 58, rowH * 0.4))}px ${FONT}`;
+        g.fillText(String(total), cx + cw / 2, y + rowH * 0.76);
       }
     }
   }
@@ -529,18 +563,26 @@ function boxGeo(w, h, l, x, y, z) {
   return g;
 }
 
-// A merged lump of flat shapes lying on the lane: arrows, dots, spots.
-function mergeGeos(list) {
+// A merged lump of shapes: arrows, dots, spots, the pinsetter's trim. With
+// `colours` (one per shape) each vertex carries its shape's colour.
+function mergeGeos(list, colours = null) {
   const pos = [];
   const nor = [];
-  for (const g of list) {
+  const col = [];
+  const c = new THREE.Color();
+  list.forEach((g, k) => {
     const n = g.index ? g.toNonIndexed() : g;
     pos.push(...n.attributes.position.array);
     nor.push(...n.attributes.normal.array);
-  }
+    if (colours) {
+      c.set(colours[k]);
+      for (let i = 0; i < n.attributes.position.count; i++) col.push(c.r, c.g, c.b);
+    }
+  });
   const out = new THREE.BufferGeometry();
   out.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   out.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+  if (colours) out.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
   return out;
 }
 
@@ -582,14 +624,14 @@ function laneMarks() {
 }
 
 // The USBC pin's profile, lathed, with its texture running up by height.
-function pinGeometry(radial) {
+function pinGeometry(radial, samples = 90) {
   const raw = [
     [0, 2.031], [0.75, 2.828], [2.25, 3.906], [3.375, 4.51], [4.5, 4.766], [5.875, 4.52], [7.25, 3.705],
     [8.625, 2.67], [9.375, 2.261], [10, 1.797], [10.875, 1.9], [11.75, 2.2], [12.5, 2.473], [13.5, 2.547],
   ];
   const curve = new THREE.CatmullRomCurve3(raw.map(([h, d]) => new THREE.Vector3((d / 2) * IN, h * IN, 0)), false, "centripetal");
   const pts = [new THREE.Vector2(0, 0), new THREE.Vector2(PIN_BASE_R * 0.9, 0)];
-  for (const p of curve.getPoints(90)) pts.push(new THREE.Vector2(p.x, p.y));
+  for (const p of curve.getPoints(samples)) pts.push(new THREE.Vector2(p.x, p.y));
   // The crown: an ellipse from the head's widest to the tip.
   const rHead = (2.547 / 2) * IN;
   for (let k = 1; k <= 14; k++) {
@@ -668,6 +710,7 @@ export function create({ renderer } = {}) {
   // A material whose colour, or emissive, differs between light and dark.
   const moody = (m, light, dark, prop = "color") => {
     mood.push({ m, light, dark, prop });
+    m[prop].set(dusk ? dark : light);
     return m;
   };
   const neons = [];
@@ -827,7 +870,7 @@ export function create({ renderer } = {}) {
     hall.add(carpet);
     // Beyond the outer lanes: more capping.
     for (const s of [-1, 1]) {
-      const m = new THREE.Mesh(boxGeo(WALL_X - 3.5 * PITCH + 0.02, 0.12, END_Z, s * (3.5 * PITCH + (WALL_X - 3.5 * PITCH) / 2), -0.06, END_Z / 2), cappingMat);
+      const m = new THREE.Mesh(boxGeo(WALL_X - OUTER + 0.02, 0.12, END_Z, s * (OUTER + (WALL_X - OUTER) / 2), -0.06, END_Z / 2), cappingMat);
       m.receiveShadow = true;
       hall.add(m);
     }
@@ -876,8 +919,9 @@ export function create({ renderer } = {}) {
       gp.traverse((o) => (o.receiveShadow = true));
       hall.add(gp);
     };
-    for (const x of [-5.4, -2.7, 0, 2.7, 5.4]) sofa(x, BACK_Z + 0.55, Math.abs(x) % 5.4 < 0.1 ? seat2Mat : seatMat);
-    for (const x of [-3.6, 0, 3.6]) {
+    for (let k = -5; k <= 5; k++) sofa(k * 2.7, BACK_Z + 0.55, k % 2 ? seatMat : seat2Mat);
+    for (let k = -3; k <= 3; k++) {
+      const x = k * 3.6;
       const table = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.05, 24), woodMat);
       table.position.set(x, 0.62, -7.4);
       const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 0.6, 12), steelMat);
@@ -897,6 +941,7 @@ export function create({ renderer } = {}) {
     cam: new THREE.PerspectiveCamera(),
     busy: false,
     floors: [],
+    hidden: [],
     u: {
       tMirror: { value: null },
       uMirrorMat: { value: new THREE.Matrix4() },
@@ -909,7 +954,11 @@ export function create({ renderer } = {}) {
       Object.assign(sh.uniforms, mirror.u);
       sh.vertexShader = sh.vertexShader
         .replace("#include <common>", "#include <common>\nuniform mat4 uMirrorMat;\nvarying vec4 vMirror;")
-        .replace("#include <project_vertex>", "#include <project_vertex>\nvMirror = uMirrorMat * modelMatrix * vec4( transformed, 1.0 );");
+        .replace(
+          "#include <project_vertex>",
+          // The lanes are instances: their own placing comes into it too.
+          "#include <project_vertex>\nvec4 mirrorWorld = vec4( transformed, 1.0 );\n#ifdef USE_INSTANCING\nmirrorWorld = instanceMatrix * mirrorWorld;\n#endif\nvMirror = uMirrorMat * modelMatrix * mirrorWorld;"
+        );
       sh.fragmentShader = sh.fragmentShader
         .replace("#include <common>", "#include <common>\nuniform sampler2D tMirror;\nuniform float uMirrorK;\nuniform vec2 uMirrorPx;\nvarying vec4 vMirror;")
         .replace(
@@ -933,7 +982,114 @@ export function create({ renderer } = {}) {
 
   for (const m of laneMats) mirrorize(m);
 
-  /* ---- one lane ---- */
+  /* ---- scratch ---- */
+
+  const _m4 = new THREE.Matrix4();
+  const _m5 = new THREE.Matrix4();
+  const _q = new THREE.Quaternion();
+  const _q2 = new THREE.Quaternion();
+  const _v = new THREE.Vector3();
+  const _v2 = new THREE.Vector3();
+  const _one = new THREE.Vector3(1, 1, 1);
+  const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  const Y_AXIS = new THREE.Vector3(0, 1, 0);
+  const X_AXIS = new THREE.Vector3(1, 0, 0);
+  const Z_AXIS = new THREE.Vector3(0, 0, 1);
+
+  /* ---- the pins ---- */
+
+  // Three levels of detail: the lane on show gets the full lathe, the others
+  // a coarser one (a pin is a few dozen pixels tall from where they are
+  // seen), and Low graphics takes each a step down.
+  const pinGeos = {
+    hi: pinGeometry(renderer ? 24 : 12),
+    mid: pinGeometry(14, 36),
+    low: pinGeometry(9, 20),
+  };
+  const LIFT = liftTable(pinGeos.hi.pts);
+  const pinTex = pinTexture();
+  const pinMat = new THREE.MeshPhysicalMaterial({
+    color: 0xe6e3dd,
+    map: pinTex,
+    roughness: 0.3,
+    clearcoat: 0.8,
+    clearcoatRoughness: 0.1,
+    envMapIntensity: 0.65,
+  });
+  moody(pinMat, 0x000000, 0x4b53ff, "emissive");
+  pinMat.emissiveIntensity = 0.26;
+  const blobTex = blobTexture();
+  // The soft shade under the pins and the ball: a shade of its own on the
+  // lane on show (lighter, where the real shadows are drawn), a darker one on
+  // the others, which have no shadows.
+  const blobMat = new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, opacity: 0.8, polygonOffset: true, polygonOffsetFactor: -2 });
+  const blobFar = blobMat.clone();
+  blobFar.opacity = 0.85;
+  const blobGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+
+  /* ---- the ball ---- */
+
+  const ballGeoHi = new THREE.SphereGeometry(BALL_R, 56, 36);
+  const ballGeoMid = new THREE.SphereGeometry(BALL_R, 28, 18);
+  const ballGeoLow = new THREE.SphereGeometry(BALL_R, 16, 10);
+  // The three holes as one piece, flat discs on the skin.
+  const holesGeo = (() => {
+    const list = [];
+    for (const h of HOLES) {
+      const u = h.u / 1024;
+      const v = h.v / 512;
+      const dir = new THREE.Vector3(-Math.cos(u * TAU) * Math.sin(v * Math.PI), Math.cos(v * Math.PI), Math.sin(u * TAU) * Math.sin(v * Math.PI));
+      const r = h.r * 0.00066;
+      const g = new THREE.CircleGeometry(1, 20);
+      _m4.compose(
+        dir.clone().multiplyScalar(BALL_R * Math.cos(Math.asin(r / BALL_R)) + 0.00005),
+        new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir),
+        new THREE.Vector3(r * 0.92, r * 0.92, r * 0.92)
+      );
+      g.applyMatrix4(_m4);
+      list.push(g);
+    }
+    return mergeGeos(list);
+  })();
+  const holeMat = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.55, side: THREE.DoubleSide });
+  const ballMats = [];
+  function ballMaterial(hex, seed, size) {
+    const m = new THREE.MeshPhysicalMaterial({
+      map: ballTexture(hex, seed, size),
+      roughness: 0.2,
+      clearcoat: 1,
+      clearcoatRoughness: 0.025,
+      envMapIntensity: 1.3,
+    });
+    moody(m, 0x000000, new THREE.Color(hex).multiplyScalar(0.22).getHex(), "emissive");
+    ballMats.push(m);
+    return m;
+  }
+  // One for each place on a lane (the first two drawn finely, the rest at
+  // half size), and two house balls for the return's rack.
+  const playerMats = PLAYER.map((c, i) => ballMaterial(c, i < 2 ? 90 + i * 17 : 200 + i * 17, i < 2 ? 1 : 0.5));
+  const houseMats = HOUSE.map((c, i) => ballMaterial(c, 90 + (2 + i) * 17, 1));
+  // A ball: the sphere with its holes. Its holes face +y, so the group turns
+  // them where they should go.
+  function makeBall(material, geo = ballGeoHi) {
+    const grp = new THREE.Group();
+    const inner = new THREE.Group();
+    inner.rotation.z = Math.PI / 2;
+    const sphere = new THREE.Mesh(geo, material);
+    sphere.castShadow = true;
+    inner.add(sphere);
+    grp.userData.sphere = sphere;
+    inner.add(new THREE.Mesh(holesGeo, holeMat));
+    grp.add(inner);
+    grp.visible = false;
+    return grp;
+  }
+
+  /* ---- the parts every lane shares ---- */
+
+  // What an unused lane's monitor shows.
+  const idleMat = new THREE.MeshBasicMaterial({ map: idleScreen() });
+  idleMat.color.setRGB(1.2, 1.2, 1.2);
 
   const laneGeos = {
     a: flat(LANE_HALF * 2, 0, 4.88, 0, 4),
@@ -943,16 +1099,21 @@ export function create({ renderer } = {}) {
   const gutterGeo = gutterGeometry();
   const markGeo = laneMarks();
 
-  function buildLane() {
-    const g = new THREE.Group();
-    const add = (geo, mat, { cast = false, receive = true, floor = false } = {}) => {
-      const m = new THREE.Mesh(geo, mat);
-      m.castShadow = cast;
-      m.receiveShadow = receive;
-      m.userData.floor = floor;
-      g.add(m);
-      return m;
-    };
+  // Everything that stands the same in every lane (the lane, its capping and
+  // gutters, the masking unit, the ball return and the house balls on its
+  // rack, the monitor's frame) is built once, as one lane, and then baked
+  // into instanced meshes for all the lanes: a draw for each distinct part
+  // for the whole hall, not for every lane.
+  const template = new THREE.Group();
+  const add = (geo, mat, { cast = false, receive = true, floor = false, parent = template } = {}) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.castShadow = cast;
+    m.receiveShadow = receive;
+    m.userData.floor = floor;
+    parent.add(m);
+    return m;
+  };
+  {
     add(laneGeos.a, mapleMat, { floor: true });
     add(laneGeos.b, pineMat, { floor: true });
     add(laneGeos.c, deckMat, { floor: true });
@@ -966,7 +1127,7 @@ export function create({ renderer } = {}) {
       const capW = PITCH / 2 - KICKBACK_X;
       add(boxGeo(capW, 0.12, PIT_Z + 1.5, s * (KICKBACK_X + capW / 2), -0.06, (PIT_Z + 1.5) / 2), cappingMat, { floor: true });
       // The kickback: the pin deck's side wall.
-      add(boxGeo(0.07, 0.42, PIT_Z + 1.5 - (HEAD_Z - 0.75), s * (KICKBACK_X + 0.035), 0.21, (HEAD_Z - 0.75 + PIT_Z + 1.5) / 2), kickMat, { cast: false });
+      add(boxGeo(0.07, 0.42, PIT_Z + 1.5 - (HEAD_Z - 0.75), s * (KICKBACK_X + 0.035), 0.21, (HEAD_Z - 0.75 + PIT_Z + 1.5) / 2), kickMat);
       add(boxGeo(0.02, 0.012, PIT_Z - (HEAD_Z - 0.75), s * (KICKBACK_X + 0.012), 0.425, (HEAD_Z - 0.75 + PIT_Z) / 2), neonA, { receive: false });
       // The edges of the gutter glow.
       add(boxGeo(0.012, 0.01, PIT_Z, s * (LANE_HALF + 0.006), 0.003, PIT_Z / 2), neonB, { receive: false, floor: true });
@@ -996,58 +1157,120 @@ export function create({ renderer } = {}) {
     add(boxGeo(PITCH - 0.02, 0.05, 0.22, 0, HOOD_Y - 0.03, HOOD_Z + 0.18), stripMat, { receive: false });
     add(boxGeo(PITCH - 0.02, 0.03, 0.03, 0, HOOD_Y + 0.02, HOOD_Z - 0.015), neonC, { receive: false });
     add(boxGeo(PITCH - 0.02, 0.03, 0.03, 0, CEIL - 0.04, HOOD_Z - 0.015), neonB, { receive: false });
-    return g;
+
+    // The ball return, beside the approach.
+    const ret = new THREE.Group();
+    ret.position.copy(v3(RETURN_X, 0, 0));
+    template.add(ret);
+    const hoodMatBlue = new THREE.MeshPhysicalMaterial({ color: 0x2457c5, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.05, side: THREE.DoubleSide });
+    add(new THREE.BoxGeometry(0.52, 0.72, 2.45).translate(0, 0.36, -2.925), std({ color: 0xcfd3da, roughness: 0.4, metalness: 0.1 }), { cast: true, parent: ret });
+    add(new THREE.BoxGeometry(0.56, 0.04, 2.5).translate(0, 0.74, -2.925), std({ color: 0x2b2f38, roughness: 0.35, metalness: 0.5 }), { parent: ret });
+    const hoodGeo = new THREE.SphereGeometry(1, 28, 14, 0, Math.PI, 0, Math.PI / 2);
+    hoodGeo.scale(0.3, 0.27, 0.62);
+    hoodGeo.translate(0, 0.76, -2.2);
+    add(hoodGeo, hoodMatBlue, { cast: true, parent: ret });
+    // The two rails the ball rolls on and the stop at the end of them.
+    const steelBits = [];
+    for (const sx of [-0.058, 0.058]) {
+      const g = new THREE.CylinderGeometry(0.012, 0.012, 1.7, 10);
+      g.rotateX(Math.PI / 2);
+      g.translate(sx, RACK_Y, -3.2);
+      steelBits.push(g);
+    }
+    steelBits.push(new THREE.BoxGeometry(0.2, 0.1, 0.04).translate(0, RACK_Y + 0.05, -4.07));
+    add(mergeGeos(steelBits), steelMat, { cast: true, parent: ret });
+    // Two house balls waiting on the rack.
+    houseMats.forEach((material, k) => {
+      const b = makeBall(material, ballGeoMid);
+      b.visible = true;
+      b.position.set(0, RACK_Y + 0.107, RACK_REST[k]);
+      b.quaternion.setFromAxisAngle(X_AXIS, k * 2.1 + 0.4);
+      ret.add(b);
+    });
+
+    // The monitor's frame and the rods it hangs from.
+    const mon = new THREE.Group();
+    mon.position.set(0, 3.0, 3.4);
+    mon.rotation.x = 0.16;
+    template.add(mon);
+    add(new THREE.BoxGeometry(1.7, 0.98, 0.1), std({ color: 0x0c0d12, roughness: 0.4, metalness: 0.5 }), { parent: mon });
+    const rodGeo = new THREE.CylinderGeometry(0.015, 0.015, CEIL - 3.2, 8);
+    for (const sx of [-0.6, 0.6]) add(rodGeo, steelMat, { parent: mon }).position.set(sx, (CEIL - 3.2) / 2 + 0.49, 0.02);
   }
-  const laneProto = buildLane();
 
-  /* ---- pins ---- */
-
-  const { geo: pinGeo, pts: pinPts } = pinGeometry(renderer ? 24 : 12);
-  const LIFT = liftTable(pinPts);
-  const pinTex = pinTexture();
-  const pinMat = new THREE.MeshPhysicalMaterial({
-    color: 0xe6e3dd,
-    map: pinTex,
-    roughness: 0.3,
-    clearcoat: 0.8,
-    clearcoatRoughness: 0.1,
-    envMapIntensity: 0.65,
-  });
-  moody(pinMat, 0x000000, 0x4b53ff, "emissive");
-  pinMat.emissiveIntensity = 0.26;
-
-  // The other lanes, each with its rack standing.
-  for (const k of LANES) {
-    if (k === 0) continue;
-    const lane = laneProto.clone();
-    lane.position.x = -k * PITCH;
-    scene.add(lane);
-  }
-  const mainLane = laneProto.clone();
-  scene.add(mainLane);
+  // The template in every slot, as instances.
+  const statics = [];
   {
-    const neighbours = LANES.filter((k) => k !== 0);
-    const inst = new THREE.InstancedMesh(pinGeo, pinMat, neighbours.length * 10);
-    const m4 = new THREE.Matrix4();
-    let i = 0;
-    for (const k of neighbours) for (const s of SPOTS) inst.setMatrixAt(i++, m4.makeTranslation(-(k * PITCH + s.x), 0, s.z));
-    inst.receiveShadow = false;
-    inst.castShadow = false;
-    scene.add(inst);
+    template.updateMatrixWorld(true);
+    const groups = new Map();
+    template.traverse((o) => {
+      if (!o.isMesh) return;
+      const key = `${o.geometry.uuid}|${o.material.uuid}|${o.castShadow}|${o.receiveShadow}|${o.userData.floor}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(o);
+    });
+    for (const list of groups.values()) {
+      const first = list[0];
+      const im = new THREE.InstancedMesh(first.geometry, first.material, list.length * SLOTS);
+      let i = 0;
+      for (let slot = 0; slot < SLOTS; slot++) {
+        _m5.makeTranslation(-laneX(slot), 0, 0);
+        for (const o of list) im.setMatrixAt(i++, _m4.multiplyMatrices(_m5, o.matrixWorld));
+      }
+      im.castShadow = first.castShadow;
+      im.receiveShadow = first.receiveShadow;
+      im.userData.floor = first.userData.floor;
+      im.frustumCulled = false;
+      scene.add(im);
+      statics.push(im);
+    }
   }
 
-  const pinMesh = new THREE.InstancedMesh(pinGeo, pinMat, 10);
-  pinMesh.frustumCulled = false;
-  pinMesh.castShadow = true;
-  pinMesh.receiveShadow = true;
-  scene.add(pinMesh);
-  const blobTex = blobTexture();
-  const blobMat = new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, opacity: 0.8, polygonOffset: true, polygonOffsetFactor: -2 });
-  const blobGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-  const pinBlob = new THREE.InstancedMesh(blobGeo, blobMat, 10);
-  pinBlob.frustumCulled = false;
-  pinBlob.renderOrder = 1;
-  scene.add(pinBlob);
+  // The lanes nobody is bowling on stand with their racks and a monitor
+  // showing the idle screen.
+  const decor = new THREE.InstancedMesh(pinGeos.mid.geo, pinMat, SLOTS * 10);
+  decor.frustumCulled = false;
+  scene.add(decor);
+  const idleFaces = (() => {
+    const mon = new THREE.Group();
+    mon.position.set(0, 3.0, 3.4);
+    mon.rotation.x = 0.16;
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.9), idleMat);
+    face.rotation.y = Math.PI;
+    face.position.z = -0.052;
+    mon.add(face);
+    mon.updateMatrixWorld(true);
+    const im = new THREE.InstancedMesh(face.geometry, idleMat, SLOTS);
+    im.userData.base = face.matrixWorld.clone();
+    im.frustumCulled = false;
+    scene.add(im);
+    return im;
+  })();
+  // Which slots are bowled on: the match's lanes, from `liveFrom`.
+  let liveFrom = -1;
+  let liveCount = -1;
+  function layoutSlots(from, count) {
+    if (from === liveFrom && count === liveCount) return;
+    liveFrom = from;
+    liveCount = count;
+    let i = 0;
+    let f = 0;
+    for (let slot = 0; slot < SLOTS; slot++) {
+      if (slot >= from && slot < from + count) continue;
+      for (const s of SPOTS) decor.setMatrixAt(i++, _m4.makeTranslation(-(laneX(slot) + s.x), 0, s.z));
+      idleFaces.setMatrixAt(f++, _m4.multiplyMatrices(_m5.makeTranslation(-laneX(slot), 0, 0), idleFaces.userData.base));
+    }
+    decor.count = i;
+    idleFaces.count = f;
+    decor.instanceMatrix.needsUpdate = true;
+    idleFaces.instanceMatrix.needsUpdate = true;
+  }
+
+  /* ---- the mirror's picture ---- */
+
+  // The lanes that are bowled on, each with its moving parts (made when first
+  // needed; see makeSet below).
+  const sets = [];
 
   // Draws the mirror's picture, as the scene starts to be drawn.
   const _v3 = new THREE.Vector3();
@@ -1084,8 +1307,11 @@ export function create({ renderer } = {}) {
       .multiply(vc.projectionMatrix)
       .multiply(vc.matrixWorldInverse);
     // Without the floor, the hall or the shades: only what stands on it.
-    const hide = [hall, pinBlob, ballBlob, ...mirror.floors];
-    for (const o of hide) o.visible = false;
+    const hidden = mirror.hidden;
+    hidden.length = 0;
+    hidden.push(hall, ...mirror.floors);
+    for (const s of sets) hidden.push(s.blob, s.ballBlob);
+    for (const o of hidden) o.visible = false;
     const before = rend.getRenderTarget();
     const auto = rend.shadowMap.autoUpdate;
     const clear = rend.autoClear;
@@ -1096,193 +1322,45 @@ export function create({ renderer } = {}) {
     rend.setRenderTarget(before);
     rend.shadowMap.autoUpdate = auto;
     rend.autoClear = clear;
-    for (const o of hide) o.visible = true;
+    for (const o of hidden) o.visible = true;
     mirror.busy = false;
   }
   scene.onBeforeRender = renderMirror;
-  scene.traverse((o) => o.userData.floor && mirror.floors.push(o));
+  for (const o of statics) if (o.userData.floor) mirror.floors.push(o);
 
-  /* ---- the ball ---- */
+  /* ---- the pinsetter's parts, the same on every lane ---- */
 
-  const ballGeo = new THREE.SphereGeometry(BALL_R, 56, 36);
-  const holeGeo = new THREE.CircleGeometry(1, 20);
-  const holeMat = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.55, side: THREE.DoubleSide });
-  const ballMats = [];
-  function ballMaterial(hex, seed) {
-    const m = new THREE.MeshPhysicalMaterial({
-      map: ballTexture(hex, seed),
-      roughness: 0.2,
-      clearcoat: 1,
-      clearcoatRoughness: 0.025,
-      envMapIntensity: 1.3,
-    });
-    moody(m, 0x000000, new THREE.Color(hex).multiplyScalar(0.22).getHex(), "emissive");
-    ballMats.push(m);
-    return m;
-  }
-  const mats = [...PLAYER, ...HOUSE].map((c, i) => ballMaterial(c, 90 + i * 17));
-  // A ball: the sphere with its holes, the three of them discs on its skin.
-  // Its holes face +y, so the group turns them where they should go.
-  function makeBall(material) {
-    const grp = new THREE.Group();
-    const inner = new THREE.Group();
-    inner.rotation.z = Math.PI / 2;
-    const sphere = new THREE.Mesh(ballGeo, material);
-    sphere.castShadow = true;
-    inner.add(sphere);
-    for (const h of HOLES) {
-      const u = h.u / 1024;
-      const v = h.v / 512;
-      const dir = new THREE.Vector3(-Math.cos(u * TAU) * Math.sin(v * Math.PI), Math.cos(v * Math.PI), Math.sin(u * TAU) * Math.sin(v * Math.PI));
-      const disc = new THREE.Mesh(holeGeo, holeMat);
-      const r = h.r * 0.00066;
-      disc.scale.setScalar(r * 0.92);
-      disc.position.copy(dir).multiplyScalar(BALL_R * Math.cos(Math.asin(r / BALL_R)) + 0.00005);
-      disc.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
-      inner.add(disc);
-    }
-    grp.add(inner);
-    grp.visible = false;
-    return grp;
-  }
-  const laneBalls = [0, 1].map((p) => makeBall(mats[p]));
-  const rackBalls = [0, 1].map((p) => makeBall(mats[p]));
-  const houseBalls = [0, 1].map((p) => makeBall(mats[2 + p]));
-  scene.add(...laneBalls, ...rackBalls, ...houseBalls);
-  const ballBlob = new THREE.Mesh(blobGeo, blobMat);
-  ballBlob.renderOrder = 1;
-  ballBlob.visible = false;
-  scene.add(ballBlob);
-
-  /* ---- the pinsetter ---- */
-
-  const sweep = new THREE.Group();
-  const sweepBar = new THREE.Mesh(new THREE.BoxGeometry(KICKBACK_X * 2 + 0.16, 0.2, 0.05), steelMat);
-  sweepBar.castShadow = true;
-  const sweepEdge = new THREE.Mesh(new THREE.BoxGeometry(KICKBACK_X * 2 + 0.16, 0.025, 0.055), std({ color: 0xd8452c, roughness: 0.5 }));
-  sweepEdge.position.y = -0.092;
-  const sweepTop = new THREE.Mesh(new THREE.BoxGeometry(KICKBACK_X * 2 + 0.16, 0.02, 0.06), std({ color: 0xe8b32e, roughness: 0.5 }));
-  sweepTop.position.y = 0.09;
-  sweep.add(sweepBar, sweepEdge, sweepTop);
-  scene.add(sweep);
-  const armGeo = new THREE.BoxGeometry(0.045, 1, 0.045);
-  const arms = [-1, 1].map((s) => {
-    const a = new THREE.Mesh(armGeo, steelMat);
-    a.castShadow = true;
-    a.userData.side = s;
-    scene.add(a);
-    return a;
-  });
-  const table = new THREE.Group();
-  {
-    const plate = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.06, 1.0), steelMat);
-    plate.position.set(0, 0, HEAD_Z + 0.395);
-    plate.castShadow = true;
-    table.add(plate);
-    const cupGeo = new THREE.CylinderGeometry(0.046, 0.052, 0.2, 16);
-    const cupMat = std({ color: 0x1d2027, roughness: 0.5, metalness: 0.5 });
-    for (const s of SPOTS) {
-      const cup = new THREE.Mesh(cupGeo, cupMat);
-      cup.position.set(-s.x, -0.14, s.z);
-      cup.castShadow = true;
-      table.add(cup);
-    }
-    for (const sx of [-0.5, 0.5]) {
-      const rod = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.4, 0.06), steelMat);
-      rod.position.set(sx, 1.2, HEAD_Z + 0.395);
-      table.add(rod);
-    }
-  }
-  table.position.y = TABLE_UP;
-  scene.add(table);
+  const sweepW = KICKBACK_X * 2 + 0.16;
+  const sweepBarGeo = new THREE.BoxGeometry(sweepW, 0.2, 0.05);
+  const sweepTrimGeo = mergeGeos(
+    [new THREE.BoxGeometry(sweepW, 0.025, 0.055).translate(0, -0.092, 0), new THREE.BoxGeometry(sweepW, 0.02, 0.06).translate(0, 0.09, 0)],
+    [0xd8452c, 0xe8b32e]
+  );
+  const trimMat = std({ vertexColors: true, roughness: 0.5 });
+  // Both arms as one piece, turned and stretched together.
+  const armsGeo = mergeGeos(
+    [-1, 1].map((s) => new THREE.BoxGeometry(0.045, 1, 0.045).translate(s * (KICKBACK_X + 0.06), 0, 0))
+  );
+  const tableGeo = mergeGeos([
+    new THREE.BoxGeometry(1.16, 0.06, 1.0).translate(0, 0, HEAD_Z + 0.395),
+    new THREE.BoxGeometry(0.06, 2.4, 0.06).translate(-0.5, 1.2, HEAD_Z + 0.395),
+    new THREE.BoxGeometry(0.06, 2.4, 0.06).translate(0.5, 1.2, HEAD_Z + 0.395),
+  ]);
+  const cupsGeo = mergeGeos(
+    SPOTS.map((s) => new THREE.CylinderGeometry(0.046, 0.052, 0.2, 16).translate(-s.x, -0.14, s.z))
+  );
+  const cupMat = std({ color: 0x1d2027, roughness: 0.5, metalness: 0.5 });
 
   /* ---- the guide: bumper rails ---- */
 
   const { geo: railGeo, w: railW } = railGeometry();
-  const railTexture0 = railTexture("#e43d4f");
-  const railMat = new THREE.MeshPhysicalMaterial({ map: railTexture0, roughness: 0.35, clearcoat: 0.6, clearcoatRoughness: 0.2, envMapIntensity: 0.9 });
+  const railMat = new THREE.MeshPhysicalMaterial({ map: railTexture("#e43d4f"), roughness: 0.35, clearcoat: 0.6, clearcoatRoughness: 0.2, envMapIntensity: 0.9 });
   moody(railMat, 0x000000, 0x1b2a6a, "emissive");
-  const rails = [-1, 1].map((s) => {
-    const m = new THREE.Mesh(railGeo, railMat);
-    m.castShadow = true;
-    m.receiveShadow = true;
-    m.userData.side = s;
-    m.visible = false;
-    scene.add(m);
-    return m;
-  });
-
-  /* ---- the ball return ---- */
-
-  const returnGroup = new THREE.Group();
-  {
-    const hoodMatBlue = new THREE.MeshPhysicalMaterial({ color: 0x2457c5, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.05, side: THREE.DoubleSide });
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.72, 2.45), std({ color: 0xcfd3da, roughness: 0.4, metalness: 0.1 }));
-    base.position.set(0, 0.36, -2.925);
-    base.castShadow = true;
-    base.receiveShadow = true;
-    const top = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.04, 2.5), std({ color: 0x2b2f38, roughness: 0.35, metalness: 0.5 }));
-    top.position.set(0, 0.74, -2.925);
-    const hood = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 14, 0, Math.PI, 0, Math.PI / 2), hoodMatBlue);
-    hood.scale.set(0.3, 0.27, 0.62);
-    hood.position.set(0, 0.76, -2.2);
-    hood.castShadow = true;
-    const dark = new THREE.Mesh(new THREE.CircleGeometry(1, 24, 0, Math.PI), std({ color: 0x050505, roughness: 0.9, side: THREE.DoubleSide }));
-    dark.rotation.x = -Math.PI / 2;
-    dark.scale.set(0.3, 0.62, 1);
-    dark.position.set(0, 0.762, -2.2);
-    returnGroup.add(base, top, hood);
-    for (const sx of [-0.058, 0.058]) {
-      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.7, 10), steelMat);
-      rail.rotation.x = Math.PI / 2;
-      rail.position.set(sx, RACK_Y, -3.2);
-      rail.castShadow = true;
-      returnGroup.add(rail);
-    }
-    const stop = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.1, 0.04), steelMat);
-    stop.position.set(0, RACK_Y + 0.05, -4.07);
-    returnGroup.add(stop);
-  }
-  returnGroup.position.copy(v3(RETURN_X, 0, 0));
-  scene.add(returnGroup);
-
-  /* ---- the monitor ---- */
-
-  const screenCanvas = document.createElement("canvas");
-  screenCanvas.width = 1024;
-  screenCanvas.height = 576;
-  const screenTex = new THREE.CanvasTexture(screenCanvas);
-  screenTex.colorSpace = THREE.SRGBColorSpace;
-  screenTex.anisotropy = 8;
-  const screenMat = new THREE.MeshBasicMaterial({ map: screenTex });
-  screenMat.color.setRGB(1.15, 1.15, 1.15);
-  const idleTex = idleScreen();
-  const idleMat = new THREE.MeshBasicMaterial({ map: idleTex });
-  idleMat.color.setRGB(1.2, 1.2, 1.2);
-  const monitors = [];
-  for (const k of LANES) {
-    const grp = new THREE.Group();
-    const bezel = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.98, 0.1), std({ color: 0x0c0d12, roughness: 0.4, metalness: 0.5 }));
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.9), k === 0 ? screenMat : idleMat);
-    face.rotation.y = Math.PI;
-    face.position.z = -0.052;
-    grp.add(bezel, face);
-    for (const sx of [-0.6, 0.6]) {
-      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, CEIL - 3.2, 8), steelMat);
-      rod.position.set(sx, (CEIL - 3.2) / 2 + 0.49, 0.02);
-      grp.add(rod);
-    }
-    grp.position.copy(v3(k * PITCH, 3.0, 3.4));
-    grp.rotation.x = 0.16;
-    scene.add(grp);
-    monitors.push(grp);
-  }
 
   /* ---- the ball in hand ---- */
 
   const held = PLAYER.map((c, p) => {
-    const g = makeBall(ballMaterial(c, 90 + p * 17));
-    g.visible = false;
+    const g = makeBall(playerMats[p]);
     overlay.scene.add(g);
     return g;
   });
@@ -1318,21 +1396,9 @@ export function create({ renderer } = {}) {
     paintMat.emissive.set(dusk ? 0x18d6ff : 0x000000);
     paintMat.emissiveIntensity = dusk ? 0.9 : 0;
     maskMat.emissiveIntensity = dusk ? 0.6 : 0.3;
-    screenMat.color.setRGB(...(dusk ? [1.5, 1.5, 1.5] : [1.15, 1.15, 1.15]));
+    for (const L of sets) L.screenMat.color.setRGB(...(dusk ? [1.5, 1.5, 1.5] : [1.15, 1.15, 1.15]));
     for (const m of [mapleMat, pineMat, deckMat, approachMat]) m.color.set(dusk ? 0x8a7aa8 : 0xffffff);
   }
-
-  /* ---- scratch ---- */
-
-  const _m4 = new THREE.Matrix4();
-  const _q = new THREE.Quaternion();
-  const _q2 = new THREE.Quaternion();
-  const _v = new THREE.Vector3();
-  const _v2 = new THREE.Vector3();
-  const _one = new THREE.Vector3(1, 1, 1);
-  const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
-  const Y_AXIS = new THREE.Vector3(0, 1, 0);
-  const X_AXIS = new THREE.Vector3(1, 0, 0);
 
   /* ---- the camera, worked out for a throw ---- */
 
@@ -1460,6 +1526,9 @@ export function create({ renderer } = {}) {
 
   function placeCamera(info) {
     cameraPose(info, pose);
+    // Over the lane on show: the poses are all in a lane's own coordinates.
+    pose[0] += camX;
+    pose[3] += camX;
     v3(pose[0], pose[1], pose[2], _v);
     camera.position.copy(_v);
     v3(pose[3], pose[4], pose[5], _v2);
@@ -1473,11 +1542,106 @@ export function create({ renderer } = {}) {
     camera.updateMatrixWorld();
   }
 
+  /* ---- one lane's moving parts ---- */
+
+  // Every lane being bowled on has its own: the pins and their shades, the
+  // sweep and the table, the rails of the gutter guide, the balls, and the
+  // monitor. They hang off a group at the lane's place in the hall, so all
+  // of what follows works in the lane's own coordinates, whichever lane it
+  // is. Made the first time a match needs that many lanes.
+  const SET_BOUNDS = new THREE.Sphere(new THREE.Vector3(0, 0.8, HEAD_Z + 0.5), 2.2);
+  const RAILS_BOUNDS = new THREE.Sphere(new THREE.Vector3(0, 0.1, HEAD_Z / 2), HEAD_Z / 2 + 0.5);
+
+  function makeSet() {
+    const root = new THREE.Group();
+    root.visible = false;
+    scene.add(root);
+    const pins = new THREE.InstancedMesh(pinGeos.mid.geo, pinMat, 10);
+    pins.boundingSphere = SET_BOUNDS;
+    pins.castShadow = true;
+    pins.receiveShadow = true;
+    const blob = new THREE.InstancedMesh(blobGeo, blobFar, 10);
+    blob.boundingSphere = SET_BOUNDS;
+    blob.renderOrder = 1;
+    const ballBlob = new THREE.Mesh(blobGeo, blobFar);
+    ballBlob.renderOrder = 1;
+    ballBlob.visible = false;
+    const sweep = new THREE.Group();
+    const bar = new THREE.Mesh(sweepBarGeo, steelMat);
+    bar.castShadow = true;
+    sweep.add(bar, new THREE.Mesh(sweepTrimGeo, trimMat));
+    const arms = new THREE.Mesh(armsGeo, steelMat);
+    arms.castShadow = true;
+    const table = new THREE.Group();
+    const plate = new THREE.Mesh(tableGeo, steelMat);
+    plate.castShadow = true;
+    const cups = new THREE.Mesh(cupsGeo, cupMat);
+    cups.castShadow = true;
+    table.add(plate, cups);
+    table.position.y = TABLE_UP;
+    const rails = new THREE.InstancedMesh(railGeo, railMat, 2);
+    rails.boundingSphere = RAILS_BOUNDS;
+    rails.castShadow = true;
+    rails.receiveShadow = true;
+    rails.visible = false;
+    // The monitor's screen, a texture of its own.
+    const screenCanvas = document.createElement("canvas");
+    screenCanvas.width = 1024;
+    screenCanvas.height = 576;
+    const screenTex = new THREE.CanvasTexture(screenCanvas);
+    screenTex.colorSpace = THREE.SRGBColorSpace;
+    screenTex.anisotropy = 8;
+    const screenMat = new THREE.MeshBasicMaterial({ map: screenTex });
+    const mon = new THREE.Group();
+    mon.position.set(0, 3.0, 3.4);
+    mon.rotation.x = 0.16;
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.9), screenMat);
+    face.rotation.y = Math.PI;
+    face.position.z = -0.052;
+    mon.add(face);
+    root.add(pins, blob, ballBlob, sweep, arms, table, rails, mon);
+    const L = {
+      root, pins, blob, ballBlob, sweep, arms, table, rails,
+      screenCanvas, screenTex, screenMat, g: screenCanvas.getContext("2d"),
+      laneBalls: [], rackBalls: [],
+      ballNow: { x: 0, y: BALL_R, z: RELEASE_Z, vis: false },
+      slot: -1, gx: 0, lane: 0, view: null, hi: null, turn: null, t: 0,
+      boardAt: -2, boardPlayer: -2, boardFrame: -2, boardCount: -2, boardLane: -2, boardNames: null,
+    };
+    screenMat.color.setRGB(...(dusk ? [1.5, 1.5, 1.5] : [1.15, 1.15, 1.15]));
+    sets.push(L);
+    return L;
+  }
+
+  // The detail a lane is drawn in: the full lathe for the pins and the ball
+  // on the lane on show, less for the others, and less again on Low.
+  const pinGeoFor = (hi, view) => (hi && view ? pinGeos.hi.geo : hi || view ? pinGeos.mid.geo : pinGeos.low.geo);
+  const ballGeoFor = (hi, view) => (hi && view ? ballGeoHi : hi || view ? ballGeoMid : ballGeoLow);
+  function setDetail(L, hi, view) {
+    L.hi = hi;
+    L.view = view;
+    L.pins.geometry = pinGeoFor(hi, view);
+    L.blob.material = view ? blobMat : blobFar;
+    L.ballBlob.material = L.blob.material;
+    for (const list of [L.laneBalls, L.rackBalls]) for (const b of list) if (b) b.userData.sphere.geometry = ballGeoFor(hi, view);
+  }
+  // The ball for a place on the lane, made when first wanted.
+  function ballOf(L, list, k) {
+    let b = list[k];
+    if (!b) {
+      b = makeBall(playerMats[k % playerMats.length]);
+      b.userData.sphere.geometry = ballGeoFor(L.hi, L.view);
+      L.root.add(b);
+      list[k] = b;
+    }
+    return b;
+  }
+
   /* ---- the deck ---- */
 
   // Puts pin slot i where it is: base (x, z) on the deck, tipped towards
   // (ux, uz) by reach, lifted by `up`. vis=false hides it.
-  function putPin(i, x, z, ux, uz, reach, up, yFloor) {
+  function putPin(L, i, x, z, ux, uz, reach, up, yFloor) {
     const th = Math.asin(clamp(reach / PIN_REACH));
     const s = Math.sin(th);
     const c = Math.cos(th);
@@ -1488,22 +1652,22 @@ export function create({ renderer } = {}) {
     _v.set(-(x - ux * 0.026 * s), y, z - uz * 0.026 * s);
     _v2.set(-ux * s, c, uz * s);
     _q.setFromUnitVectors(Y_AXIS, _v2);
-    pinMesh.setMatrixAt(i, _m4.compose(_v, _q, _one));
+    L.pins.setMatrixAt(i, _m4.compose(_v, _q, _one));
     // Its shade on the deck, stretched along the way it has fallen.
     const len = 0.17 + reach * 0.95;
     const mid = reach * 0.5;
     const fade = clamp(1 - up * 1.8);
-    if (fade <= 0.01 || yFloor < -0.01) pinBlob.setMatrixAt(i, _zero);
+    if (fade <= 0.01 || yFloor < -0.01) L.blob.setMatrixAt(i, _zero);
     else {
       _v.set(-(x + ux * mid), 0.004, z + uz * mid);
       _q.setFromAxisAngle(Y_AXIS, Math.atan2(-uz, -ux));
       _v2.set(len * fade, 1, (0.17 + 0.04 * s) * fade);
-      pinBlob.setMatrixAt(i, _m4.compose(_v, _q, _v2));
+      L.blob.setMatrixAt(i, _m4.compose(_v, _q, _v2));
     }
   }
-  function hidePin(i) {
-    pinMesh.setMatrixAt(i, _zero);
-    pinBlob.setMatrixAt(i, _zero);
+  function hidePin(L, i) {
+    L.pins.setMatrixAt(i, _zero);
+    L.blob.setMatrixAt(i, _zero);
   }
 
   const pitStarts = new WeakMap();
@@ -1519,23 +1683,23 @@ export function create({ renderer } = {}) {
 
   // One of the ball's pins at ms after the release, as the sim has it, and
   // the pinsetter's doing at u ms after the ball landed (u < 0: none).
-  function drawPin(rp, ms, cyc) {
+  function drawPin(L, rp, ms, cyc) {
     const P = pinAt(rp, ms);
     const i = rp.n - 1;
     if (P.pit) {
       const dt = (ms - pitStart(rp)) / 1000;
-      if (dt > 0.45 || cyc) return hidePin(i);
+      if (dt > 0.45 || cyc) return hidePin(L, i);
       // Over the edge: it falls into the pit.
       const reach = Math.max(P.reach, PIN_REACH * 0.7);
-      return putPin(i, P.x, P.z + 0.55 * dt, P.ux, P.uz, reach, -4.9 * dt * dt, 0);
+      return putPin(L, i, P.x, P.z + 0.55 * dt, P.ux, P.uz, reach, -4.9 * dt * dt, 0);
     }
     const standing = P.reach < 0.002;
     if (!cyc) {
       const xm = P.x + P.ux * P.reach * 0.5;
-      return putPin(i, P.x, P.z, P.ux, P.uz, P.reach, 0, surfaceY(Math.abs(xm)));
+      return putPin(L, i, P.x, P.z, P.ux, P.uz, P.reach, 0, surfaceY(Math.abs(xm)));
     }
     // The settle: kept pins ride the table, the rest are swept away.
-    if (cyc.respot && rp.up) return putPin(i, P.x, P.z, 0, 1, 0, cyc.lift, 0);
+    if (cyc.respot && rp.up) return putPin(L, i, P.x, P.z, 0, 1, 0, cyc.lift, 0);
     let ux = P.ux;
     let uz = P.uz;
     let reach = P.reach;
@@ -1555,8 +1719,8 @@ export function create({ renderer } = {}) {
     const over = zc - (PIT_Z - 0.01);
     let drop = 0;
     if (over > 0) drop = -over * 4.2;
-    if (drop < -0.5 || zc > PIT_Z + 0.34) return hidePin(i);
-    return putPin(i, P.x, z, ux, uz, reach, drop, surfaceY(Math.abs(xm)));
+    if (drop < -0.5 || zc > PIT_Z + 0.34) return hidePin(L, i);
+    return putPin(L, i, P.x, z, ux, uz, reach, drop, surfaceY(Math.abs(xm)));
   }
 
   // The pinsetter at u ms after the ball landed.
@@ -1600,75 +1764,69 @@ export function create({ renderer } = {}) {
     return cyc;
   }
 
-  function placeSetter(c) {
-    sweep.position.copy(v3(0, c.sweepY, c.sweepZ));
-    table.position.y = c.tableY;
+  function placeSetter(L, c) {
+    L.sweep.position.set(0, c.sweepY, c.sweepZ);
+    L.table.position.y = c.tableY;
     // The arms from the bar's ends up to their pivots over the deck.
-    for (const a of arms) {
-      const sx = a.userData.side * (KICKBACK_X + 0.06);
-      const dy = 2.9 - c.sweepY;
-      const dz = HEAD_Z + 0.25 - c.sweepZ;
-      const len = Math.hypot(dy, dz);
-      a.scale.y = len;
-      a.position.set(sx, c.sweepY + dy / 2, c.sweepZ + dz / 2);
-      a.rotation.set(Math.atan2(dz, dy), 0, 0);
-    }
+    const dy = 2.9 - c.sweepY;
+    const dz = HEAD_Z + 0.25 - c.sweepZ;
+    L.arms.scale.y = Math.hypot(dy, dz);
+    L.arms.position.set(0, c.sweepY + dy / 2, c.sweepZ + dz / 2);
+    L.arms.rotation.set(Math.atan2(dz, dy), 0, 0);
   }
 
   // The rack standing, by its pins as [{n, x, z}].
-  function standRack(list) {
-    for (let i = 0; i < 10; i++) hidePin(i);
-    for (const p of list) putPin(p.n - 1, p.x, p.z, 0, 1, 0, 0, 0);
+  function standRack(L, list) {
+    for (let i = 0; i < 10; i++) hidePin(L, i);
+    for (const p of list) putPin(L, p.n - 1, p.x, p.z, 0, 1, 0, 0, 0);
   }
-  function freshRack(lift) {
-    SPOTS.forEach((s, k) => putPin(k, s.x, s.z, 0, 1, 0, lift, 0));
+  function freshRack(L, lift) {
+    SPOTS.forEach((s, k) => putPin(L, k, s.x, s.z, 0, 1, 0, lift, 0));
   }
 
-  function deckAt(info) {
-    const { state, t, turn } = info;
+  function deckAt(L, state, turn, t) {
     if (!state || !turn) {
-      standRack(SPOTS.map((s, k) => ({ n: k + 1, x: s.x, z: s.z })));
-      placeSetter(cycleAt(-1, false));
-      return;
-    }
-    const res = turn.result;
-    if (!res || t < turn.release) {
-      standRack(turn.pins);
-      placeSetter(cycleAt(-1, false));
-    } else if (t < turn.impact) {
-      for (let i = 0; i < 10; i++) hidePin(i);
-      for (const rp of res.pins) drawPin(rp, t - turn.release, null);
-      placeSetter(cycleAt(-1, false));
+      standRack(L, SPOTS.map((s, k) => ({ n: k + 1, x: s.x, z: s.z })));
+      placeSetter(L, cycleAt(-1, false));
     } else {
-      const u = Math.min(t - turn.impact, SETTLE_MS);
-      const nxt = state.turns[turn.i + 1] ?? state.next;
-      const respot = Boolean(nxt && nxt.pins.length < 10 && nxt.player === turn.player);
-      const c = cycleAt(u, respot);
-      for (let i = 0; i < 10; i++) hidePin(i);
-      const ms = t - turn.release;
-      for (const rp of res.pins) drawPin(rp, ms, c);
-      // A fresh rack comes down on the table.
-      if (c.fresh) freshRack(c.lift);
-      placeSetter(c);
+      const res = turn.result;
+      if (!res || t < turn.release) {
+        standRack(L, turn.pins);
+        placeSetter(L, cycleAt(-1, false));
+      } else if (t < turn.impact) {
+        for (let i = 0; i < 10; i++) hidePin(L, i);
+        for (const rp of res.pins) drawPin(L, rp, t - turn.release, null);
+        placeSetter(L, cycleAt(-1, false));
+      } else {
+        const u = Math.min(t - turn.impact, SETTLE_MS);
+        const nxt = state.turns[turn.i + 1] ?? state.next;
+        const respot = Boolean(nxt && nxt.pins.length < 10 && nxt.player === turn.player);
+        const c = cycleAt(u, respot);
+        for (let i = 0; i < 10; i++) hidePin(L, i);
+        const ms = t - turn.release;
+        for (const rp of res.pins) drawPin(L, rp, ms, c);
+        // A fresh rack comes down on the table.
+        if (c.fresh) freshRack(L, c.lift);
+        placeSetter(L, c);
+      }
     }
-    pinMesh.instanceMatrix.needsUpdate = true;
-    pinBlob.instanceMatrix.needsUpdate = true;
+    L.pins.instanceMatrix.needsUpdate = true;
+    L.blob.instanceMatrix.needsUpdate = true;
   }
 
   /* ---- the ball ---- */
 
-  const ballNow = { x: 0, y: BALL_R, z: RELEASE_Z, vis: false, qi: 0 };
-  function laneBall(info) {
-    const { state, t, turn } = info;
-    for (const b of laneBalls) b.visible = false;
-    ballBlob.visible = false;
-    ballNow.vis = false;
+  function rollBall(L, state, turn, t) {
+    const now = L.ballNow;
+    for (const b of L.laneBalls) if (b) b.visible = false;
+    L.ballBlob.visible = false;
+    now.vis = false;
     if (!state || !turn || !turn.result || t < turn.release) return;
     const res = turn.result;
     const tau = t - turn.release;
     const bp = pathAt(res.ballPath, tau);
     if (bp.y < -0.1 || bp.z > PIT_Z + 0.34) return;
-    const b = laneBalls[turn.player];
+    const b = ballOf(L, L.laneBalls, turn.player);
     b.visible = true;
     b.position.copy(v3(bp.x, bp.y, bp.z));
     const tr = trackOf(turn);
@@ -1677,33 +1835,23 @@ export function create({ renderer } = {}) {
     _q.set(tr.q[i * 4], tr.q[i * 4 + 1], tr.q[i * 4 + 2], tr.q[i * 4 + 3]);
     _q2.set(tr.q[i * 4 + 4], tr.q[i * 4 + 5], tr.q[i * 4 + 6], tr.q[i * 4 + 7]);
     b.quaternion.copy(_q.slerp(_q2, f - i));
-    ballNow.x = bp.x;
-    ballNow.y = bp.y;
-    ballNow.z = bp.z;
-    ballNow.vis = true;
+    now.x = bp.x;
+    now.y = bp.y;
+    now.z = bp.z;
+    now.vis = true;
     // Its shade on the lane, while it is on it.
     if (bp.y > 0.02) {
-      ballBlob.visible = true;
-      ballBlob.position.copy(v3(bp.x, 0.004, bp.z));
-      ballBlob.scale.set(0.34, 1, 0.3);
+      L.ballBlob.visible = true;
+      L.ballBlob.position.copy(v3(bp.x, 0.004, bp.z));
+      L.ballBlob.scale.set(0.34, 1, 0.3);
     }
   }
 
-  // The balls waiting on the return: two house balls, and the last one
-  // thrown, rolling out of the hood and onto the rack when it comes back.
-  function returnBalls(info) {
-    const { state, t, turn } = info;
-    for (const b of rackBalls) b.visible = false;
-    const place = (b, z, y, qx) => {
-      b.visible = true;
-      b.position.copy(v3(RETURN_X, y, z));
-      b.quaternion.setFromAxisAngle(X_AXIS, qx);
-    };
-    for (let k = 0; k < 2; k++) {
-      houseBalls[k].visible = true;
-      houseBalls[k].position.copy(v3(RETURN_X, RACK_Y + 0.107, RACK_REST[k]));
-      houseBalls[k].quaternion.setFromAxisAngle(X_AXIS, k * 2.1 + 0.4);
-    }
+  // The last ball thrown, rolling out of the hood and onto the rack when it
+  // comes back (the house balls waiting there are part of the lane's fixed
+  // furniture).
+  function returnBalls(L, state, turn, t) {
+    for (const b of L.rackBalls) if (b) b.visible = false;
     if (!state || !turn) return;
     let player = -1;
     let u = 1e9;
@@ -1721,20 +1869,33 @@ export function create({ renderer } = {}) {
     const z = lerp(exit, rest, 1 - (1 - s) * (1 - s));
     // A small bounce as it settles against the others.
     const hop = u < 1e8 ? Math.max(0, Math.sin(clamp((u - 330) / 160) * Math.PI)) * 0.012 * (1 - clamp((u - 330) / 160)) : 0;
-    place(rackBalls[player], z, RACK_Y + 0.107 + hop, (exit - z) / BALL_R + 0.8);
+    const b = ballOf(L, L.rackBalls, player);
+    b.visible = true;
+    b.position.copy(v3(RETURN_X, RACK_Y + 0.107 + hop, z));
+    b.quaternion.setFromAxisAngle(X_AXIS, (exit - z) / BALL_R + 0.8);
   }
 
   /* ---- the rails ---- */
 
-  function bumperRails(info) {
-    const { state, t, turn } = info;
-    const on = Boolean(turn?.cond?.bumpers ?? state?.settings?.bumpers);
-    let lift = on ? 1 : 0;
-    if (on && (!turn || turn.i === 0)) lift = turn ? back((t - 150) / 900) : 0;
+  // The rails are up for a ball if that ball's bowler has the gutter guide
+  // (turn.cond.bumpers: each player's own). When it differs from the ball
+  // before, they rise or sink while the camera glides back for the intro.
+  function bumperRails(L, state, turn, t) {
+    let lift = 0;
+    if (turn) {
+      const on = Boolean(turn.cond?.bumpers);
+      lift = on ? 1 : 0;
+      const prev = turn.i > 0 ? state.turns[turn.i - 1] : null;
+      const was = prev ? Boolean(prev.cond?.bumpers) : false;
+      if (on !== was) {
+        const u = (t - turn.start - (on ? 150 : 100)) / (on ? 900 : 700);
+        lift = on ? back(u) : 1 - smooth(u);
+      }
+    }
     const y = lerp(-0.2, 0.04, lift);
     const hits = turn?.result?.events;
-    for (const r of rails) {
-      const s = r.userData.side;
+    for (let k = 0; k < 2; k++) {
+      const s = k ? 1 : -1;
       let nudge = 0;
       if (hits && turn.release !== undefined) {
         const ms = t - turn.release;
@@ -1744,23 +1905,23 @@ export function create({ renderer } = {}) {
           if (d >= 0 && d < 400) nudge += Math.min(0.022, 0.003 + e.speed * 0.004) * Math.exp(-d / 70) * Math.cos(d * 0.045);
         }
       }
-      r.visible = y > -0.19;
       // Game +x is three's -x: the right rail is at three -x.
-      r.position.set(-s * (BUMPER_X + railW / 2 + nudge), y, 0);
+      L.rails.setMatrixAt(k, _m4.makeTranslation(-s * (BUMPER_X + railW / 2 + nudge), y, 0));
     }
+    L.rails.instanceMatrix.needsUpdate = true;
+    L.rails.visible = y > -0.19;
   }
 
   /* ---- the monitor ---- */
 
-  let boardKey = "";
-  function scoreboard(info) {
-    const { state, t, turn } = info;
+  function scoreboard(L, src, t) {
+    const { state, turn } = src;
+    const g = L.g;
     if (!state) {
-      if (boardKey !== "idle") {
-        boardKey = "idle";
-        const g = screenCanvas.getContext("2d");
+      if (L.boardAt !== -9) {
+        L.boardAt = -9;
         drawBoard(g, 1024, 576, { scores: [0, 0], frames: [[], []], totals: [[], []] }, 10, null);
-        screenTex.needsUpdate = true;
+        L.screenTex.needsUpdate = true;
       }
       return;
     }
@@ -1775,23 +1936,45 @@ export function create({ renderer } = {}) {
     }
     const count = { short: 3, standard: 5, long: 10 }[state.settings.length] ?? 10;
     const live = state.over && !turn ? null : turn;
-    const key = `${at}|${live ? `${live.player}.${live.frame}` : "-"}|${count}`;
-    if (key === boardKey) return;
-    boardKey = key;
-    if (!board) board = { scores: [0, 0], frames: [[], []], totals: [[], []], count };
-    drawBoard(screenCanvas.getContext("2d"), 1024, 576, board, board.count ?? count, live);
-    screenTex.needsUpdate = true;
+    const player = live ? live.player : -1;
+    const frame = live ? live.frame : -1;
+    const lane = src.lane ?? -1;
+    const names = src.names ?? null;
+    if (at === L.boardAt && player === L.boardPlayer && frame === L.boardFrame && count === L.boardCount && lane === L.boardLane && names === L.boardNames) return;
+    L.boardAt = at;
+    L.boardPlayer = player;
+    L.boardFrame = frame;
+    L.boardCount = count;
+    L.boardLane = lane;
+    L.boardNames = names;
+    if (!board) {
+      const n = state.settings.players?.length ?? 2;
+      board = { scores: Array(n).fill(0), frames: Array.from({ length: n }, () => []), totals: Array.from({ length: n }, () => []), count };
+    }
+    drawBoard(g, 1024, 576, board, board.count ?? count, live, lane >= 0 ? `LANE ${lane + 1}` : "", names);
+    L.screenTex.needsUpdate = true;
+  }
+
+  // One lane at game time t.
+  function stepSet(L, src, t) {
+    const { state, turn } = src;
+    L.turn = turn;
+    L.t = t;
+    deckAt(L, state, turn, t);
+    rollBall(L, state, turn, t);
+    returnBalls(L, state, turn, t);
+    bumperRails(L, state, turn, t);
+    scoreboard(L, src, t);
   }
 
   /* ---- the hand ---- */
 
   function handBall(info) {
     const { state, t, turn } = info;
-    held[0].visible = false;
-    held[1].visible = false;
+    for (const g of held) g.visible = false;
     if (!state || !turn || (info.phase !== "intro" && info.phase !== "aim")) return;
     if (turn.release !== undefined && t >= turn.release) return;
-    const g = held[turn.player];
+    const g = held[turn.player % held.length];
     const a = info.aim && !info.aim.none ? info.aim : null;
     const ax = a ? a.x : turn.result?.thrown?.x ?? 0;
     const ang = a ? a.angle : turn.result?.thrown?.angle ?? 0;
@@ -1812,19 +1995,36 @@ export function create({ renderer } = {}) {
     g.quaternion.setFromUnitVectors(Y_AXIS, _v);
     _q.setFromAxisAngle(_v, hook * 0.7 + t * 0.00004);
     g.quaternion.premultiply(_q);
-    _q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), ang * 1.6);
+    _q.setFromAxisAngle(Z_AXIS, ang * 1.6);
     g.quaternion.premultiply(_q);
     g.visible = true;
   }
 
   /* ---- the lights that move ---- */
 
-  function movingLights() {
-    const bz = ballNow.vis ? clamp(ballNow.z, 0.2, HEAD_Z + 1) : 0.5;
-    const bx = ballNow.vis ? ballNow.x : 0;
-    follow.target.position.copy(v3(bx, 0, bz));
-    follow.position.set(-bx + 0.9, 4.2, bz - 1.3);
+  // The pools of light down the lane, and the blacklights, stand over the
+  // lane that is looked at, wherever the camera is on its way to it.
+  function focusLights(gx) {
+    pools.forEach((p) => {
+      p.position.x = -gx;
+      p.target.position.x = -gx;
+    });
+    blacklight.position.x = -gx;
+    blacklight2.position.x = -gx;
+  }
+
+  // The light that follows the ball and the one over the deck, over the lane
+  // on show.
+  function movingLights(L) {
+    const now = L.ballNow;
+    const bz = now.vis ? clamp(now.z, 0.2, HEAD_Z + 1) : 0.5;
+    const bx = now.vis ? now.x : 0;
+    follow.target.position.copy(v3(L.gx + bx, 0, bz));
+    follow.position.set(-(L.gx + bx) + 0.9, 4.2, bz - 1.3);
     follow.target.updateMatrixWorld();
+    deck.position.set(-L.gx + 0.1, 1.5, HEAD_Z - 0.55);
+    deck.target.position.set(-L.gx, 0, HEAD_Z + 0.4);
+    deck.target.updateMatrixWorld();
   }
 
   /* ---- the frame ---- */
@@ -1853,21 +2053,67 @@ export function create({ renderer } = {}) {
       }
     });
     lightsFor(hi);
+    decor.geometry = hi ? pinGeos.mid.geo : pinGeos.low.geo;
   }
 
+  // The camera's lane: it eases from one to the next over VIEW_MS.
+  let camX = 0;
+  let camFrom = 0;
+  let camTo = 0;
+  let camAt = 0;
+  let camSet = false;
+  function easeView(gx) {
+    const now = performance.now();
+    if (!camSet) {
+      camSet = true;
+      camX = camFrom = camTo = gx;
+      return;
+    }
+    if (gx !== camTo) {
+      camFrom = camX;
+      camTo = gx;
+      camAt = now;
+    }
+    const u = (now - camAt) / VIEW_MS;
+    camX = u >= 1 ? camTo : lerp(camFrom, camTo, smooth(u));
+  }
+
+  // The match's lanes in the hall: `liveFrom` and `liveCount` (see
+  // layoutSlots), the lane on show.
+  let viewSet = null;
   function update(info) {
-    if (isHigh() !== lastHigh) qualityFor(isHigh());
+    const hi = isHigh();
+    if (hi !== lastHigh) qualityFor(hi);
     // Without the real shadows, the soft shade under the pins is darker.
     blobMat.opacity = shadowsOn() ? 0.55 : 0.85;
+    // A party's lanes fill the middle of the hall; any other match is on the
+    // middle lane.
+    const lanes = info.lanes?.length ? info.lanes : null;
+    const n = lanes ? Math.min(lanes.length, MAX_LIVE) : 1;
+    const from = lanes ? (SLOTS - n) >> 1 : MID;
+    layoutSlots(from, n);
+    let view = 0;
+    if (lanes) for (let j = 0; j < n; j++) if (lanes[j].lane === info.view) view = j;
+    for (let j = 0; j < n; j++) {
+      const L = sets[j] ?? makeSet();
+      if (L.slot !== from + j) {
+        L.slot = from + j;
+        L.gx = laneX(L.slot);
+        L.root.position.x = -L.gx;
+      }
+      L.lane = lanes ? lanes[j].lane : 0;
+      L.root.visible = true;
+      if (L.view !== (j === view) || L.hi !== hi) setDetail(L, hi, j === view);
+      stepSet(L, lanes ? lanes[j] : info, info.t);
+    }
+    for (let j = n; j < sets.length; j++) sets[j].root.visible = false;
+    viewSet = sets[view];
+    easeView(viewSet.gx);
+    focusLights(camX);
     placeCamera(info);
-    deckAt(info);
-    laneBall(info);
-    returnBalls(info);
-    bumperRails(info);
-    scoreboard(info);
     handBall(info);
-    movingLights();
-    mirror.u.uMirrorK.value = isHigh() ? (dusk ? 0.5 : 0.3) : 0;
+    movingLights(viewSet);
+    mirror.u.uMirrorK.value = hi ? (dusk ? 0.5 : 0.3) : 0;
   }
 
   function resize(w, h) {
@@ -1879,6 +2125,147 @@ export function create({ renderer } = {}) {
     // On a tall screen the view is tipped down, the ceiling is not the point.
     BOWLER[4] = 0.25 - Math.max(0, 1 - aspect) * 5.5;
     overlay.camera.updateProjectionMatrix();
+  }
+
+  /* ---- the other lanes, live in their tiles ---- */
+
+  // Each frame, before the main picture, scene.js asks the world to
+  // beforeRender(info). Here that draws one or two of info.minis (the 2D
+  // canvases the game made for the other lanes) from a camera set up behind
+  // the foul line of their lane, looking down it at the pins, the way a
+  // broadcast would. It is drawn straight into the corner of the WebGL
+  // canvas, copied into the tile's canvas in the same moment (the canvas's
+  // picture is gone once the frame is shown), and then the corner is the
+  // main picture's again, which draws over all of it. No post-processing, no
+  // mirror, no real shadows. The tiles take turns, each at about 10 times a
+  // second, and fewer when the frames are already slow.
+  const mini = {
+    cam: new THREE.PerspectiveCamera(20, 1, 0.5, 60),
+    cursor: 0,
+    last: new WeakMap(),
+    ema: 16,
+    tick: 0,
+    view: new THREE.Vector4(),
+    scissor: new THREE.Vector4(),
+  };
+  // A light over the pin deck for the tiles: the one over the main lane draws
+  // shadows, whose maps are for the lane on show, so it is put out for them.
+  const miniDeck = new THREE.SpotLight(0xfff0d8, 4.2, 0, 0.8, 0.9, 2);
+  miniDeck.visible = false;
+  scene.add(miniDeck, miniDeck.target);
+
+  function drawMini(entry, hi) {
+    const cv = entry.canvas;
+    const cw = cv.width | 0;
+    const ch = cv.height | 0;
+    if (cw < 4 || ch < 4 || cv.getClientRects().length === 0) return false;
+    let L = null;
+    for (const s of sets) if (s.root.visible && s.lane === entry.lane) L = s;
+    const g2 = cv.getContext("2d");
+    if (!L || !g2) return false;
+    renderer.getDrawingBufferSize(_size);
+    // Drawn a little larger than its tile on High, and shrunk by the copy.
+    let rw = cw * (hi ? MINI_SCALE.high : MINI_SCALE.low);
+    let rh = ch * (hi ? MINI_SCALE.high : MINI_SCALE.low);
+    const fit = Math.min(1, _size.x / rw, _size.y / rh);
+    rw = Math.max(8, Math.round(rw * fit));
+    rh = Math.max(8, Math.round(rh * fit));
+    // Its camera: back by the foul line and high, a long lens that is panned
+    // and zoomed the way a broadcast camera is: on the pin deck while the
+    // bowler aims, onto the ball from the moment it is let go, following it
+    // down the lane, and back to the pins as it nears them. A function of the
+    // ball and the clock alone, so a replay can scrub.
+    const cam = mini.cam;
+    const aspect = rw / rh;
+    const now = L.ballNow;
+    let w = 0;
+    if (now.vis && L.turn?.release !== undefined) w = smooth((L.t - L.turn.release) / 250) * (1 - smooth((now.z - 8) / 9));
+    const tx = lerp(0, now.x, w);
+    const tz = lerp(HEAD_Z - 0.3, now.z, w);
+    const ty = lerp(0.25, 0.12, w);
+    const dist = Math.hypot(tz + 4.5, 2.7 - ty);
+    // About two metres of height in the picture, and never less than three
+    // across: the ball and the lane stay in view, the pins are big.
+    const fov = Math.max(3, (2 * Math.atan(Math.max(MINI_HALF_H / dist, MINI_HALF_W / dist / aspect)) * 180) / Math.PI);
+    if (cam.aspect !== aspect || Math.abs(cam.fov - fov) > 1e-3) {
+      cam.aspect = aspect;
+      cam.fov = fov;
+      cam.updateProjectionMatrix();
+    }
+    cam.position.set(-L.gx, 2.7, -4.5);
+    cam.lookAt(-(L.gx + tx), ty, tz);
+    cam.updateMatrixWorld();
+    const pr = renderer.getPixelRatio();
+    const vw = rw / pr;
+    const vh = rh / pr;
+    renderer.getViewport(mini.view);
+    renderer.getScissor(mini.scissor);
+    const test = renderer.getScissorTest();
+    const clear = renderer.autoClear;
+    const auto = renderer.shadowMap.autoUpdate;
+    const before = renderer.getRenderTarget();
+    const k = mirror.u.uMirrorK.value;
+    follow.visible = false;
+    deck.visible = false;
+    miniDeck.visible = true;
+    miniDeck.intensity = dusk ? 2.6 : 4.2;
+    miniDeck.color.set(dusk ? 0xb8b0ff : 0xfff0d8);
+    miniDeck.position.set(-L.gx + 0.1, 1.5, HEAD_Z - 0.55);
+    miniDeck.target.position.set(-L.gx, 0, HEAD_Z + 0.4);
+    focusLights(L.gx);
+    mirror.u.uMirrorK.value = 0;
+    let ok = true;
+    try {
+      renderer.setRenderTarget(null);
+      renderer.setViewport(0, 0, vw, vh);
+      renderer.setScissor(0, 0, vw, vh);
+      renderer.setScissorTest(true);
+      renderer.autoClear = true;
+      renderer.shadowMap.autoUpdate = false;
+      renderer.render(scene, cam);
+      // WebGL's rows count up from the bottom, the canvas's down from the top.
+      g2.imageSmoothingQuality = "high";
+      g2.drawImage(renderer.domElement, 0, _size.y - rh, rw, rh, 0, 0, cw, ch);
+    } catch (err) {
+      console.error(err);
+      ok = false;
+    } finally {
+      renderer.setViewport(mini.view);
+      renderer.setScissor(mini.scissor);
+      renderer.setScissorTest(test);
+      renderer.autoClear = clear;
+      renderer.shadowMap.autoUpdate = auto;
+      renderer.setRenderTarget(before);
+      follow.visible = true;
+      deck.visible = true;
+      miniDeck.visible = false;
+      focusLights(camX);
+      mirror.u.uMirrorK.value = k;
+    }
+    return ok;
+  }
+
+  function beforeRender(info) {
+    const list = info.minis;
+    if (!renderer || !list?.length || !viewSet) return;
+    const hi = isHigh();
+    // Slow frames shed the tiles first: one at a time, then every other frame.
+    mini.ema += ((info.dt || 16) - mini.ema) * 0.1;
+    if (mini.ema > 90 && mini.tick++ % 2) return;
+    const per = hi && mini.ema < 45 ? MINI_PER_FRAME.high : MINI_PER_FRAME.low;
+    const every = (hi ? MINI_EVERY.high : MINI_EVERY.low) * (mini.ema < 45 ? 1 : 1.6);
+    const now = performance.now();
+    const start = mini.cursor;
+    let done = 0;
+    for (let k = 0; k < list.length && done < per; k++) {
+      const entry = list[(start + k) % list.length];
+      if (!entry?.canvas || now - (mini.last.get(entry.canvas) ?? -1e9) < every) continue;
+      if (drawMini(entry, hi)) {
+        mini.last.set(entry.canvas, now);
+        mini.cursor = (start + k + 1) % list.length;
+        done++;
+      }
+    }
   }
 
   /* ---- the aim, drawn over the lane ---- */
@@ -1897,13 +2284,16 @@ export function create({ renderer } = {}) {
     const a = info.aim;
     const sn = Math.sin(a.angle);
     const cs = Math.cos(a.angle);
-    const start = project(a.x, 0.01, RELEASE_Z);
+    // Not while the camera is still gliding to the lane.
+    const gx = viewSet?.gx ?? 0;
+    if (Math.abs(camX - gx) > 0.02) return false;
+    const start = project(gx + a.x, 0.01, RELEASE_Z);
     if (!start) return false;
     // The dotted line along the angle.
     let drew = false;
     g.lineCap = "round";
     for (let d = 0.2; d < 6.5; d += 0.28) {
-      const p = project(a.x + sn * d, 0.01, RELEASE_Z + cs * d);
+      const p = project(gx + a.x + sn * d, 0.01, RELEASE_Z + cs * d);
       if (!p) break;
       const fade = 1 - d / 7.2;
       const r = 4.2 * (0.55 + 0.45 * fade);
@@ -1925,7 +2315,7 @@ export function create({ renderer } = {}) {
     g.beginPath();
     g.arc(start.x, start.y, 26, 0, TAU);
     g.fill();
-    g.fillStyle = PLAYER_CSS[info.turn?.player ?? 0];
+    g.fillStyle = PLAYER_CSS[(info.turn?.player ?? 0) % PLAYER_CSS.length];
     g.strokeStyle = "#ffffff";
     g.lineWidth = 2.5;
     g.beginPath();
@@ -1993,5 +2383,5 @@ export function create({ renderer } = {}) {
 
   setMode(false);
   resize(1, 1);
-  return { scene, camera, overlay, update, resize, setMode, ink, module: bowling };
+  return { scene, camera, overlay, update, beforeRender, resize, setMode, ink, module: bowling };
 }

@@ -17,6 +17,11 @@
 //   bumpers: true,                 present for bowling with the gutter guide
 // }
 //
+// A bowling party with lanes (js/lanes.js), and two people bowling on one
+// device, add players, lanes, laneShots and up to ten names. Those are
+// read only where asked for ({ lanes: true }): the leaderboard never
+// takes them.
+//
 // The score is never part of it. Whoever reads a record works the score out
 // again, so a record cannot claim points its shots do not add up to. It
 // can still be made up, which is why the leaderboard only takes matches
@@ -28,13 +33,18 @@
 //
 // with the settings as one letter each, the shots as zigzag varints, each
 // shot led by its length, in base64url; end in base 36; names base64url
-// UTF-8; .b is bowling's gutter guide. A whole match is a few hundred
-// characters.
+// UTF-8; .b is bowling's gutter guide. A party with lanes leaves <shots>
+// empty and adds .p<players>, four characters a player (h or b, a person
+// or a bot; e, m or h, the ball; g or -, the gutter guide; the lane, 0 to
+// 9), and .l<laneShots>, each lane's shots packed as above and joined by
+// "~". A whole match is a few hundred characters; a big party, a few
+// thousand.
 
 import {
   RULES_VERSION, READABLE_RULES, GAME_IDS, MODES, DIFFICULTIES, LENGTHS, CLOCKS, MAX_SHOTS, MAX_GAME_MS,
 } from "./rules.js";
 import { cleanSeed } from "./seed.js";
+import { cleanSeating, MAX_PLAYERS } from "./lanes.js";
 
 export const RECORD_VERSION = RULES_VERSION;
 const READABLE = READABLE_RULES;
@@ -56,8 +66,9 @@ function cleanName(value) {
 }
 
 // A record from anywhere, a request or a link, checked and in canonical
-// form, or null if it is not one.
-export function cleanRecord(value) {
+// form, or null if it is not one. A party record with lanes only with
+// { lanes: true }.
+export function cleanRecord(value, { lanes = false } = {}) {
   if (!value || typeof value !== "object") return null;
   if (!READABLE.includes(value.v)) return null;
   if (!GAME_IDS.includes(value.game) || !MODES.includes(value.mode)) return null;
@@ -88,6 +99,29 @@ export function cleanRecord(value) {
     out.end = value.end;
   }
   if (value.game === "bowling" && value.bumpers === true) out.bumpers = true;
+  if (value.players !== undefined || value.lanes !== undefined || value.laneShots !== undefined) {
+    if (!lanes || value.game !== "bowling" || value.mode === "bot") return null;
+    const players = cleanSeating(value.players, value.lanes);
+    if (!players || !Array.isArray(value.laneShots) || value.laneShots.length !== value.lanes) return null;
+    if (out.shots.length) return null;
+    const laneShots = [];
+    for (const list of value.laneShots) {
+      if (!Array.isArray(list) || list.length > MAX_SHOTS) return null;
+      const clean = [];
+      for (const s of list) {
+        if (!Array.isArray(s) || s.length < 2 || s.length > 6) return null;
+        if (!s.every((n) => Number.isInteger(n) && Math.abs(n) < BIG)) return null;
+        clean.push([...s]);
+      }
+      laneShots.push(clean);
+    }
+    out.players = players;
+    out.lanes = value.lanes;
+    out.laneShots = laneShots;
+    const names = Array.isArray(value.names) ? value.names.slice(0, MAX_PLAYERS).map(cleanName) : [];
+    out.names = players.map((p, k) => names[k] || (p.bot ? `Bot ${k + 1}` : `Player ${k + 1}`));
+    return out;
+  }
   if (value.mode !== "bot" && Array.isArray(value.names)) {
     const names = value.names.slice(0, 2).map(cleanName);
     if (names.length === 2 && names.every(Boolean)) out.names = names;
@@ -173,6 +207,10 @@ export function packRecord(record) {
   if (record.quit) parts.push(`q${record.end.toString(36)}`);
   if (record.names) parts.push(`n${toBase64Url(utf8(record.names.join("\n")))}`);
   if (record.bumpers) parts.push("b");
+  if (record.players) {
+    parts.push(`p${record.players.map((p) => (p.bot ? "b" : "h") + LETTER.difficulty[p.level] + (p.bumpers ? "g" : "-") + p.lane).join("")}`);
+    parts.push(`l${record.laneShots.map(packShots).join("~")}`);
+  }
   return parts.join(".");
 }
 
@@ -180,7 +218,7 @@ export function packRecord(record) {
 export function unpackRecord(token) {
   try {
     const parts = String(token ?? "").trim().split(".");
-    if (parts.length < 5 || parts.length > 8) return null;
+    if (parts.length < 5 || parts.length > 10) return null;
     const [v, letters, clock, seed, shots, ...extra] = parts;
     if (letters.length !== 4 || !/^\d{1,2}$/.test(clock)) return null;
     const record = {
@@ -201,9 +239,14 @@ export function unpackRecord(token) {
         record.bumpers = true;
       } else if (part[0] === "n") {
         record.names = fromUtf8(fromBase64Url(part.slice(1))).split("\n");
+      } else if (part[0] === "p" && /^p(?:[hb][emh][g-][0-9]){2,10}$/.test(part)) {
+        record.players = part.slice(1).match(/.{4}/g).map((c) => ({ bot: c[0] === "b", level: FROM.difficulty[c[1]], bumpers: c[2] === "g", lane: Number(c[3]) }));
+        record.lanes = Math.max(...record.players.map((p) => p.lane)) + 1;
+      } else if (part[0] === "l" && /^l[A-Za-z0-9_~-]*$/.test(part)) {
+        record.laneShots = part.slice(1).split("~").map(unpackShots);
       } else return null;
     }
-    return cleanRecord(record);
+    return cleanRecord(record, { lanes: true });
   } catch {
     return null;
   }

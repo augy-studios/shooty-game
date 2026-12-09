@@ -5,7 +5,7 @@
     <meta charset="utf-8">
     <title>uwuShooty | UwU Apps</title>
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="description" content="Archery, darts, hoops, penalty kicks and ten-pin bowling. Read the wind, steady your nerves, and beat the bot or a friend.">
+    <meta name="description" content="Archery, darts, hoops, penalty kicks, and bowling. Read the wind, steady your nerves, and beat the bot or a friend.">
 
     <script>
         (function () {
@@ -65,7 +65,7 @@
     <meta property="og:url" content="https://shooty.uwuapps.org/" />
     <meta property="og:title" content="uwuShooty | UwU Apps" />
     <meta property="og:site_name" content="UwU Apps" />
-    <meta property="og:description" content="Archery, darts, hoops, penalty kicks and ten-pin bowling. Read the wind, steady your nerves, and beat the bot or a friend." />
+    <meta property="og:description" content="Archery, darts, hoops, penalty kicks, and bowling. Read the wind, steady your nerves, and beat the bot or a friend." />
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -147,7 +147,18 @@
                 <span class="sb-score" id="sbScore1">0</span>
             </div>
         </div>
+        <!-- A bowling party's board, in place of the two-sided one: the lane
+             showing, and everyone's rank across the lanes. -->
+        <div class="lane-board hidden" id="laneBoard">
+            <div class="lb-head">
+                <span class="lb-mode" id="lbMode"></span>
+                <button class="lb-toggle hidden" id="lbToggle" type="button" aria-expanded="false" aria-controls="lbStandings">Standings</button>
+            </div>
+            <ol class="lb-players" id="lbPlayers" aria-label="Players on this lane"></ol>
+            <ol class="lb-standings hidden" id="lbStandings" aria-label="Standings"></ol>
+        </div>
         <p class="turn-banner" id="turnBanner" aria-live="polite"></p>
+        <button class="chip chip-btn hidden" id="backLaneChip" type="button">Back to your lane</button>
         <div class="hud-chips">
             <span class="chip wind-chip" id="windChip"><span class="wind-arrow" id="windArrow" data-icon="arrowUp"></span><span id="windText"></span></span>
             <span class="chip nerve-chip" id="nerveChip"><span class="nerve-heart" data-icon="heartFilled"></span><span id="nerveText"></span></span>
@@ -157,6 +168,10 @@
         </div>
         <ol class="tally" id="tally" aria-label="This round"></ol>
     </div>
+
+    <!-- A bowling party's other lanes, live, each a tile to tap to watch
+         that lane. Outside the stage, so a touch on one never aims. -->
+    <div class="mini-strip hidden" id="miniStrip" role="group" aria-label="Other lanes"></div>
 
     <p class="tap-hint hidden" id="tapHint"></p>
     <p class="callout hidden" id="callout" aria-live="assertive"></p>
@@ -254,16 +269,22 @@
         <h2 class="sheet-title" id="friendTitle">Play a friend</h2>
         <form id="localForm" class="local" autocomplete="off">
             <p class="field-label"><span data-icon="phone" class="inline-icon"></span>On this device, passing it between you</p>
-            <div class="guess">
-                <label for="localName0" class="visually-hidden">First player</label>
-                <input id="localName0" class="field" type="text" placeholder="First player" maxlength="20" spellcheck="false">
-                <label for="localName1" class="visually-hidden">Second player</label>
-                <input id="localName1" class="field" type="text" placeholder="Second player" maxlength="20" spellcheck="false">
+            <div class="guess local-names">
+                <div class="local-row">
+                    <label for="localName0" class="visually-hidden">First player</label>
+                    <input id="localName0" class="field" type="text" placeholder="First player" maxlength="20" spellcheck="false">
+                    <button id="localGuide0" class="mode-btn guide-btn hidden" type="button" role="switch" aria-checked="false" aria-label="Gutter guide for the first player"></button>
+                </div>
+                <div class="local-row">
+                    <label for="localName1" class="visually-hidden">Second player</label>
+                    <input id="localName1" class="field" type="text" placeholder="Second player" maxlength="20" spellcheck="false">
+                    <button id="localGuide1" class="mode-btn guide-btn hidden" type="button" role="switch" aria-checked="false" aria-label="Gutter guide for the second player"></button>
+                </div>
             </div>
             <button id="localStartBtn" class="btn btn-primary pill start-btn" type="submit"><span data-icon="play"></span>Start</button>
         </form>
         <div class="join">
-            <p class="field-label"><span data-icon="wifi" class="inline-icon"></span>On two devices on the same network</p>
+            <p class="field-label"><span data-icon="wifi" class="inline-icon"></span>On other devices on the same network</p>
             <button id="hostBtn" class="btn btn-primary pill" type="button"><span data-icon="wifi"></span>Host a match</button>
             <form id="joinForm" autocomplete="off">
                 <p class="field-label"><label for="joinInput">Or join one with its code</label></p>
@@ -274,7 +295,7 @@
                 </div>
             </form>
         </div>
-        <p class="field-note">Matches with a friend are not added to the leaderboard. In Kicks, the computer keeps goal for both of you; in Bowling, the gutter guide picked for the game is up for both.</p>
+        <p class="field-note">Matches with a friend are not added to the leaderboard. In Kicks, the computer keeps goal for both of you. In Bowling, each of you picks your own gutter guide, and a party on other devices can hold up to ten players on up to ten lanes, with bots.</p>
         <button id="friendBackBtn" class="btn btn-quiet pill" type="button"><span data-icon="back"></span>Back</button>
     </section>
 
@@ -283,16 +304,26 @@
         <h2 class="sheet-title" id="partyTitle">Play on this network</h2>
 
         <div id="partyHost" class="party-view hidden">
-            <p class="sheet-lead">On the other device, open this site and enter the code, scan it, or open the link.</p>
+            <p class="sheet-lead">On the other devices, open this site and enter the code, scan it, or open the link.</p>
             <p class="code-big" id="hostCode" aria-label="Join code"></p>
             <div class="qr" id="hostQr"></div>
             <button id="copyLinkBtn" class="btn btn-quiet pill" type="button"><span data-icon="copy"></span><span id="copyLinkLabel">Copy link</span></button>
         </div>
 
+        <div id="partyControls" class="party-controls hidden">
+            <div class="lane-step" role="group" aria-labelledby="laneStepLabel">
+                <span class="field-label" id="laneStepLabel">Lanes</span>
+                <button id="lanesDown" class="btn btn-quiet step-btn" type="button" aria-label="Fewer lanes">&minus;</button>
+                <output id="laneCount" class="lane-count" aria-live="polite">1</output>
+                <button id="lanesUp" class="btn btn-quiet step-btn" type="button" aria-label="More lanes">+</button>
+            </div>
+            <button id="addBotBtn" class="btn btn-quiet pill" type="button"><span data-icon="bot"></span>Add a bot</button>
+        </div>
+
         <ul id="seatList" class="seat-list hidden" aria-label="Players"></ul>
         <p id="partySettings" class="field-note party-settings hidden"></p>
         <p id="partyStatus" class="net-status" role="status" aria-live="polite"></p>
-        <p class="field-note">Both devices need to be on the same wifi, or one sharing a hotspot with the other.</p>
+        <p class="field-note">Every device needs to be on the same wifi, or sharing a hotspot with the others.</p>
 
         <div class="round-actions">
             <button id="partyStartBtn" class="btn btn-primary pill hidden" type="button"><span data-icon="play"></span>Start the match</button>
@@ -328,7 +359,8 @@
         </div>
 
         <div id="resultBody" class="result-body">
-            <p class="result-score"><span id="resultScore"></span><span class="badge hidden" id="newBest">New best</span></p>
+            <p class="result-score" id="resultScoreLine"><span id="resultScore"></span><span class="badge hidden" id="newBest">New best</span></p>
+            <div class="standings-table hidden" id="resultStandings" role="table" aria-label="Standings"></div>
             <dl class="breakdown" id="breakdown"></dl>
 
             <div class="seed-row">

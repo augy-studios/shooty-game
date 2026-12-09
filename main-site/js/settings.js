@@ -24,6 +24,9 @@ const DEFAULTS = {
   games: {},
   // The names last used for a match on one device.
   local: ["", ""],
+  // Whether each of those two has their gutter guide up in Bowling; null
+  // until they pick, when the bowling setting is what they start from.
+  localGuide: [null, null],
 };
 
 // The switches in the window, in the order they appear.
@@ -44,6 +47,7 @@ function load() {
     if (game === "bowling") out.games[game].bumpers = g.bumpers === true;
   }
   if (Array.isArray(saved.local)) out.local = [0, 1].map((i) => (typeof saved.local[i] === "string" ? saved.local[i].slice(0, 20) : ""));
+  if (Array.isArray(saved.localGuide)) out.localGuide = [0, 1].map((i) => (typeof saved.localGuide[i] === "boolean" ? saved.localGuide[i] : null));
   // Adding matches automatically needs a name to add them under.
   if (!out.name) out.auto_submit = false;
   return out;
@@ -51,7 +55,7 @@ function load() {
 
 export function getSettings() {
   current ??= load();
-  return { ...current, games: { ...current.games }, local: [...current.local] };
+  return { ...current, games: { ...current.games }, local: [...current.local], localGuide: [...current.localGuide] };
 }
 
 export function saveSettings(changes) {

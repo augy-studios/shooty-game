@@ -30,7 +30,8 @@ function standIn(game, turn) {
     }
     case "darts": {
       const a = r(300, 2500);
-      return [a, a + r(300, 2500)];
+      // Inside a 5 s shot clock, with room for the throw itself.
+      return [a, a + r(300, 2000)];
     }
     case "hoops": {
       const power = Math.round(((c.ideal - 6) / 4) * 1000) + r(-15, 15);

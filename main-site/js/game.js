@@ -6,11 +6,12 @@
 // turns the hands into shots at the right moments, and draws the match at
 // whatever moment is showing, live or in the replay.
 
-import { GAMES, DIFFICULTIES, LENGTHS, CLOCKS, RULES_VERSION, cleanGame } from "./rules.js";
+import { GAMES, DIFFICULTIES, LENGTHS, CLOCKS, RULES_VERSION, cleanGame, matchScore } from "./rules.js";
 import { newMatch, advance, feed, preview, runRecord, scoreOf, resultFor, boardAt, pointsAt, turnAt, windDegrees } from "./sim.js";
 import { sway } from "./sim-shared.js";
 import { cleanSeed, newSeed } from "./seed.js";
 import { packRecord } from "./record.js";
+import { hasLanes, cleanSeating, newLanes, runLanes, feedLane, lanesOver, standings, ordinal, placeOf, spread as spreadLanes } from "./lanes.js";
 import { pathMs } from "./physics.js";
 import { initStage, useWorld, render, capture, setQuality, setMode } from "./scene.js";
 import { prepare as prepareShot, layout as shotLayout, caption, save as saveShot } from "./shot.js";
@@ -61,6 +62,21 @@ const S = {
   party: null,
   remoteLive: null,
   starting: false,
+  // A bowling party (js/lanes.js): every lane's match, which seat this
+  // device bowls as, where that is, and the lane showing big. S.match
+  // follows the lane showing, so the per-turn code reads it as it always
+  // has; what a person may do is read from their own lane (myState()).
+  lanes: null,
+  local: false,
+  me: -1,
+  myLane: -1,
+  myK: -1,
+  view: 0,
+  laneLive: {},
+  heard: [],
+  matchSettings: null,
+  snapped: -1,
+  standingsOpen: null,
 };
 
 const replay = createReplay({
@@ -158,8 +174,8 @@ function renderSetup() {
   if (bowl) {
     pick("bumperPick", "bumpers", g.bumpers ? "on" : "off");
     $("bumperNote").textContent = g.bumpers
-      ? "Rails come up out of both gutters, so the ball cannot go in. Every pin counts eight instead of ten."
-      : "Rails come up out of the gutters so the ball cannot go in, for eight a pin instead of ten.";
+      ? "Rails up for you only; the bot bowls without them. 8 points a pin instead of 10."
+      : "Rails come up out of the gutters for you only, so your ball cannot go in; the bot bowls without them. 8 points a pin instead of 10.";
   }
   seedNote();
 }
@@ -216,12 +232,20 @@ async function askForTicket(settings) {
   }
 }
 
-export async function startMatch({ mode = "bot", names = null, seed = null, settings = setupSettings(), party = null, mine = null } = {}) {
+export async function startMatch({ mode = "bot", names = null, seed = null, settings = setupSettings(), party = null, mine = null, me = 0 } = {}) {
   if (S.starting) return;
   S.starting = true;
   unlockAudio();
   leaveMatch();
   S.game = settings.game;
+  // Bowling with friends plays every lane through js/lanes.js, even two
+  // people on one lane, so each has their own gutter guide.
+  const seating = S.game === "bowling" && mode !== "bot" && hasLanes(settings) ? cleanSeating(settings.players.map((p) => ({ ...p, lane: p.lane ?? 0 })), settings.lanes) : null;
+  if (S.game === "bowling" && mode !== "bot" && hasLanes(settings) && !seating) {
+    S.starting = false;
+    toast("That match could not be set up.");
+    return;
+  }
   const world = await useWorld(S.game);
   if (!world) {
     S.starting = false;
@@ -249,12 +273,41 @@ export async function startMatch({ mode = "bot", names = null, seed = null, sett
 
   S.party = party;
   S.mine = mine ?? (mode === "local" ? [true, true] : [true, false]);
-  S.names = names ?? (mode === "bot" ? [getSettings().name ?? "You", "Bot"] : ["Player 1", "Player 2"]);
-  S.match = newMatch(matchSeed, { ...settings, mode });
-  advance(S.match);
-  S.record = { v: RULES_VERSION, game: S.game, mode, seed: matchSeed, difficulty: settings.difficulty, length: settings.length, clock: settings.clock, shots: [] };
-  if (S.game === "bowling" && settings.bumpers) S.record.bumpers = true;
-  if (mode !== "bot") S.record.names = [...S.names];
+  if (seating) {
+    S.local = mode === "local";
+    S.names = Array.from({ length: seating.length }, (_, k) => names?.[k] ?? `Player ${k + 1}`);
+    S.me = S.local ? 0 : me;
+    const place = placeOf(seating, settings.lanes, S.me) ?? { lane: 0, k: 0 };
+    S.myLane = place.lane;
+    S.myK = place.k;
+    S.view = S.myLane;
+    S.matchSettings = { game: S.game, difficulty: settings.difficulty, length: settings.length, clock: settings.clock, players: seating, lanes: settings.lanes };
+    S.lanes = newLanes(matchSeed, { ...S.matchSettings, mode });
+    S.match = S.lanes[S.view].state;
+    S.record = {
+      v: RULES_VERSION, game: S.game, mode, seed: matchSeed, difficulty: settings.difficulty, length: settings.length, clock: settings.clock,
+      shots: [], players: seating, lanes: settings.lanes, names: [...S.names], laneShots: Array.from({ length: settings.lanes }, () => []),
+    };
+  } else {
+    S.lanes = null;
+    S.local = false;
+    S.me = -1;
+    S.myLane = -1;
+    S.myK = -1;
+    S.matchSettings = null;
+    S.names = names ?? (mode === "bot" ? [getSettings().name ?? "You", "Bot"] : ["Player 1", "Player 2"]);
+    S.match = newMatch(matchSeed, { ...settings, mode });
+    advance(S.match);
+    S.record = { v: RULES_VERSION, game: S.game, mode, seed: matchSeed, difficulty: settings.difficulty, length: settings.length, clock: settings.clock, shots: [] };
+    if (S.game === "bowling" && settings.bumpers) S.record.bumpers = true;
+    if (mode !== "bot") S.record.names = [...S.names];
+  }
+  S.heard = [];
+  S.laneLive = {};
+  S.sentShot = undefined;
+  S.snapped = -1;
+  buildTiles(S.lanes?.length ?? 0);
+  replay.setView?.(0);
   S.t = 0;
   S.paused = false;
   S.ownTurn = -1;
@@ -276,12 +329,18 @@ export async function startMatch({ mode = "bot", names = null, seed = null, sett
 
 // A network match, started by js/party.js with the host's seed and
 // settings. `me` is this device's player.
+// For bowling, `settings` carries the players and lanes and `me` is this
+// device's seat among them.
 export function startNetworkMatch({ seed, settings, names, me, hooks }) {
+  if (hasLanes(settings)) return startMatch({ mode: "party", seed, settings, names, party: hooks, me });
   return startMatch({ mode: "party", seed, settings, names, party: hooks, mine: [me === 0, me === 1] });
 }
 
 function leaveMatch() {
-  if (S.screen === "playing" && S.match && !S.match.over && S.party) S.party.leave?.();
+  const going = S.lanes ? !lanesOver(S.lanes) : S.match && !S.match.over;
+  if (S.screen === "playing" && S.match && going && S.party) S.party.leave?.();
+  S.lanes = null;
+  buildTiles(0);
   S.match = S.screen === "playing" ? null : S.match;
   S.paused = false;
   show("pauseVeil", false);
@@ -318,7 +377,25 @@ function frameOf(state, t) {
 
 const ctxFor = (state, turn) => ({ seedNum: state.seedNum, i: turn.i, settings: state.settings, sway });
 
+// The match this device's player takes part in: their own lane in a bowling
+// party, the match itself otherwise. Null for a stranger watching a replay.
+const myState = () => (S.lanes ? S.lanes[S.myLane]?.state ?? null : S.match);
+
+// Whether player k of this device's lane is one this device plays: both
+// people on one device, or only the one.
+const isMineK = (k) => S.local || k === S.myK;
+
+// The seat (the party's own numbering) of player k on the lane `state`.
+function seatOf(state, k) {
+  if (!S.lanes) return k;
+  return S.lanes.find((lane) => lane.state === state)?.seats[k] ?? k;
+}
+
 function ownsPending(turn) {
+  if (S.lanes) {
+    const st = myState();
+    return Boolean(st && turn && turn === st.next && turn.input && isMineK(turn.player));
+  }
   if (!turn || turn !== S.match?.next || !turn.input) return false;
   const who = turn.input === "keep" ? turn.keeper : turn.player;
   return S.mine[who];
@@ -327,29 +404,43 @@ function ownsPending(turn) {
 /* ---- playing a shot ---- */
 
 function commit(shot) {
-  const state = S.match;
+  const state = myState();
   const turn = state.next;
   if (!turn || !shot) return;
   // Over the network the host plays every shot; a guest sends its own.
   if (S.party?.role === "guest") {
-    S.party.sendShot(turn.i, shot);
+    S.party.sendShot(S.lanes ? S.myLane : 0, turn.i, shot);
     S.controls.begin(turn);
     S.ownTurn = turn.i;
     S.sentShot = turn.i;
     return;
   }
-  const out = feed(state, shot);
+  const out = S.lanes ? feedLane(S.lanes, S.myLane, shot) : feed(state, shot);
   if (out.error) {
     S.controls.begin(turn);
     return;
   }
-  S.record.shots.push(shot);
+  if (S.lanes) S.record.laneShots[S.myLane].push(shot);
+  else S.record.shots.push(shot);
   S.keepPreview = null;
   S.party?.changed?.();
 }
 
-// A shot from the other device, for the host to play.
-export function remoteShot(i, shot) {
+// A shot from another device, for the host to play on lane `lane` (always 0
+// in a match without lanes), at that lane's turn `i`.
+// `seat` is the sender's seat, from js/party.js: at a bowling party a
+// guest may only play the turn that is theirs, not a lane-mate's.
+export function remoteShot(lane, i, shot, seat = null) {
+  if (S.lanes) {
+    const turn = S.lanes[lane]?.state.next;
+    if (!turn || !turn.input || turn.i !== i || ownsPending(turn)) return;
+    if (S.lanes[lane].seats[turn.player] !== seat) return;
+    if (feedLane(S.lanes, lane, shot).error) return;
+    S.record.laneShots[lane].push(shot);
+    S.laneLive[lane] = null;
+    S.party?.changed?.();
+    return;
+  }
   const turn = S.match?.next;
   if (!turn || turn.i !== i || ownsPending(turn)) return;
   const out = feed(S.match, shot);
@@ -359,15 +450,35 @@ export function remoteShot(i, shot) {
   S.party?.changed?.();
 }
 
-export function remoteLive(i, live) {
+// A guest's live aim, to show on the lane it is aiming on.
+export function remoteLive(lane, i, live, seat = null) {
+  if (S.lanes) {
+    const turn = S.lanes[lane]?.state.next;
+    if (!turn || !turn.input || turn.i !== i) return;
+    if (seat !== null && S.lanes[lane].seats[turn.player] !== seat) return;
+    S.laneLive[lane] = cleanShared(S.game, live);
+    return;
+  }
   const turn = S.match?.next;
   if (!turn || turn.i !== i) return;
   S.remoteLive = cleanShared(S.game, live);
 }
 
-// What the host sends: the whole record so far, and where its clock is.
+// What the host sends: the whole record so far, and where its clock is. For
+// a bowling party the live aim is one per lane that has a person aiming:
+// { [lane]: { i, live } }.
 export function snapshot() {
   if (!S.record) return null;
+  if (S.lanes) {
+    const live = {};
+    S.lanes.forEach((ln, l) => {
+      const turn = ln.state.next;
+      if (!turn || !turn.input) return;
+      const hands = ownsPending(turn) ? shareable(S.game, S.controls?.live) : S.laneLive[l];
+      if (hands) live[l] = { i: turn.i, live: hands };
+    });
+    return { record: S.record, t: Math.round(S.t), live, i: myState()?.next?.i ?? -1, over: Boolean(lanesOver(S.lanes)) };
+  }
   const turn = S.match?.next;
   const live = turn && ownsPending(turn) ? shareable(S.game, S.controls?.live) : null;
   return { record: S.record, t: Math.round(S.t), live, i: turn?.i ?? -1, over: Boolean(S.match?.over) };
@@ -376,6 +487,29 @@ export function snapshot() {
 // What a guest does with it.
 export function applySnapshot(snap, ageMs = 0) {
   if (!S.match || !snap?.record) return;
+  if (S.lanes) {
+    const rec = snap.record;
+    if (!Array.isArray(rec.laneShots) || rec.laneShots.length !== S.lanes.length) return;
+    if (rec.laneShots.some((list, l) => list.length !== S.record.laneShots[l].length)) {
+      const run = runLanes(rec, { partial: true });
+      if (run.error) return;
+      S.lanes = run.lanes;
+      S.record = rec;
+      S.match = S.lanes[S.view].state;
+      if (S.sentShot !== undefined && myState()?.turns[S.sentShot]) S.sentShot = undefined;
+    }
+    const target = snap.t + ageMs;
+    const gap = target - S.t;
+    S.t += Math.abs(gap) > 400 ? gap : gap * 0.2;
+    // Everyone's aim but this device's own, which its hands draw.
+    S.laneLive = {};
+    for (const [l, entry] of Object.entries(snap.live ?? {})) {
+      const lane = Number(l);
+      const turn = S.lanes[lane]?.state.next;
+      if (turn && entry && entry.i === turn.i && !ownsPending(turn)) S.laneLive[lane] = cleanShared(S.game, entry.live);
+    }
+    return;
+  }
   if (snap.record.shots.length !== S.record.shots.length) {
     const run = runRecord(snap.record, { partial: true });
     if (run.error) return;
@@ -390,9 +524,10 @@ export function applySnapshot(snap, ageMs = 0) {
   S.remoteLive = snap.live && snap.i === S.match.next?.i ? cleanShared(S.game, snap.live) : null;
 }
 
+// This device's own aim, for the host: { lane, i, live }, or null.
 export function myLive() {
-  const turn = S.match?.next;
-  return turn && ownsPending(turn) ? { i: turn.i, live: shareable(S.game, S.controls?.live) } : null;
+  const turn = myState()?.next;
+  return turn && ownsPending(turn) ? { lane: S.lanes ? S.myLane : 0, i: turn.i, live: shareable(S.game, S.controls?.live) } : null;
 }
 
 /* ---- the pointer and the keys ---- */
@@ -402,13 +537,16 @@ function pointOf(e) {
 }
 
 function aimMsNow() {
-  const turn = S.match?.next;
+  const turn = myState()?.next;
   return turn ? Math.round(S.t - turn.aimStart) : -1;
 }
 
 function canAim() {
-  if (S.screen !== "playing" || S.paused || !S.match || S.match.over) return false;
-  const turn = S.match.next;
+  const st = myState();
+  if (S.screen !== "playing" || S.paused || !st || st.over) return false;
+  // Watching another lane, the stage is not for aiming.
+  if (S.lanes && S.view !== S.myLane) return false;
+  const turn = st.next;
   if (!ownsPending(turn) || S.sentShot === turn.i) return false;
   return S.t >= turn.aimStart;
 }
@@ -422,20 +560,20 @@ function onDown(e) {
   } catch {
     // Some pointers cannot be captured; the game still plays.
   }
-  const shot = S.controls.down(pointOf(e), aimMsNow(), S.match.next);
+  const shot = S.controls.down(pointOf(e), aimMsNow(), myState().next);
   if (shot) commit(shot);
 }
 
 function onMove(e) {
   if (!canAim()) return;
   e.preventDefault();
-  S.controls.move(pointOf(e), aimMsNow(), S.match.next);
+  S.controls.move(pointOf(e), aimMsNow(), myState().next);
 }
 
 function onUp(e) {
   if (!canAim()) return;
   e.preventDefault();
-  const shot = S.controls.up(pointOf(e), aimMsNow(), S.match.next);
+  const shot = S.controls.up(pointOf(e), aimMsNow(), myState().next);
   if (shot) commit(shot);
 }
 
@@ -457,7 +595,7 @@ function onKey(e) {
     return;
   }
   if (!canAim()) return;
-  const shot = S.controls.key(e, aimMsNow(), S.match.next);
+  const shot = S.controls.key(e, aimMsNow(), myState().next);
   if (shot) commit(shot);
 }
 
@@ -477,7 +615,7 @@ function nameOf(p) {
 const possessive = (name) => (name === "You" ? "Your" : /s$/i.test(name) ? `${name}'` : `${name}'s`);
 
 function describeTurn(state, turn, t) {
-  const who = nameOf(turn.player);
+  const who = nameOf(seatOf(state, turn.player));
   if (S.game === "bowling" && (!turn.result || t < turn.impact)) {
     return `${who}: ${turn.label}. A ${turn.cond.lb} lb ball, heart ${turn.cond.bpm} a minute.${turn.cond.bumpers ? " Gutter guide up." : ""}`;
   }
@@ -488,7 +626,17 @@ function describeTurn(state, turn, t) {
   return `${who}: ${turn.result.label}.`;
 }
 
+// How a bowling party ended, in a line.
+function lanesEndLine() {
+  const over = lanesOver(S.lanes);
+  if (over?.by === "quit") return "Stopped part way.";
+  const top = standings(S.lanes).filter((row) => row.rank === 1);
+  if (top.length > 1) return `A tie for first, ${top[0].score}.`;
+  return `${nameOf(top[0].player)} won with ${top[0].score}.`;
+}
+
 function endLine(state) {
+  if (S.lanes) return lanesEndLine();
   const r = resultFor(state, 0);
   const board = state.turns.at(-1)?.board;
   const scores = board ? `${board.scores[0]} to ${board.scores[1]}` : "";
@@ -529,7 +677,7 @@ function hoopsKnock(h) {
 // How far back a shot just played live is still heard from, game ms.
 const CATCH_UP_MS = 400;
 
-function soundsAt(turn, t, from) {
+function soundsAt(turn, t, from, state = S.match) {
   if (turn.release !== undefined && from < turn.release && t >= turn.release && !turn.result?.none) {
     if (S.game === "archery") {
       twang(1);
@@ -538,7 +686,7 @@ function soundsAt(turn, t, from) {
     else if (S.game === "hoops") play("whoosh", { volume: 0.35 });
     else if (S.game === "kicks") play("kick", { volume: 0.9 });
     else if (S.game === "bowling") play("bowlRelease", { volume: 0.55 + 0.35 * Math.min(1, (turn.cond.mass ?? 6) / 7.3) });
-    if (ownsPending(turn) || S.mine[turn.player]) buzz(12);
+    if (ownsPending(turn) || (S.lanes ? state === myState() && isMineK(turn.player) : S.mine[turn.player])) buzz(12);
   }
   if (turn.impact !== undefined && from < turn.impact && t >= turn.impact) {
     const r = turn.result;
@@ -586,7 +734,7 @@ function soundsAt(turn, t, from) {
       if (from < at && t >= at) hoopsKnock(h);
     }
   }
-  if (S.game === "bowling") bowlingSounds(turn, t, from);
+  if (S.game === "bowling") bowlingSounds(turn, t, from, state);
   // The whistle for the bot's kick, heard while the keeper still waits too.
   if (S.game === "kicks" && turn.input === "keep" && from < turn.aimStart + 200 && t >= turn.aimStart + 200) {
     play("whistle", { volume: 0.5 });
@@ -597,10 +745,10 @@ function soundsAt(turn, t, from) {
 // the gutter guide, the drop into the gutter, the crash into the pins and
 // the clatter of them going down, the drop into the pit, and the ball
 // coming back up the return to the rack. And the rails rising out of the
-// gutters as a match with the guide up begins.
-function bowlingSounds(turn, t, from) {
+// gutters for a ball (see railsUp).
+function bowlingSounds(turn, t, from, state) {
   const at = (ms) => from < ms && t >= ms;
-  if (turn.i === 0 && turn.cond.bumpers && at(turn.start + 150)) play("bowlBumpersUp", { volume: 0.7 });
+  railsUp(state, turn, t, from);
   const r = turn.result;
   if (!r || turn.release === undefined) return;
   const rel = turn.release;
@@ -619,6 +767,34 @@ function bowlingSounds(turn, t, from) {
   }
   if (at(turn.impact + 1000)) play("bowlReturn", { volume: 0.5 });
   if (at(turn.impact + 3000)) play("bowlRack", { volume: 0.6 });
+}
+
+// The rails come up out of the gutters for a ball when the player has the
+// guide and the ball before was bowled without it (or there was none
+// before): so the first ball of a match with the guide up, and each of a
+// person's turns in a match with the bot, whose own balls have the rails
+// down.
+function railsUp(state, turn, t, from) {
+  if (!turn.cond.bumpers || state.turns[turn.i - 1]?.cond.bumpers) return;
+  const at = turn.start + 150;
+  if (from < at && t >= at) play("bowlBumpersUp", { volume: 0.7 });
+}
+
+// The pin crash on the lanes not showing, faint, as the ball first meets
+// the pins: no more of them than that is heard.
+function distantSounds(t, from) {
+  if (t <= from || t - from > 1000) return;
+  S.lanes.forEach((lane, l) => {
+    if (l === S.view) return;
+    const st = lane.state;
+    for (let k = Math.max(0, turnAt(st, from) - 1); k < st.turns.length; k++) {
+      const done = st.turns[k];
+      if (done.start > t) break;
+      if (!done.result || done.release === undefined || !(done.result.hitAt >= 0)) continue;
+      const at = done.release + done.result.hitAt;
+      if (from < at && t >= at) play("bowlPinHit", { volume: 0.12 });
+    }
+  });
 }
 
 // How loud the ball rolls, and how fast, at game time t: on the lane while
@@ -647,26 +823,43 @@ function hudText(id, text) {
 function updateHud(state, frame, t) {
   const board = boardAt(state, t);
   const { turn, phase } = frame;
-  hudText("sbMode", `${DIFFICULTIES[state.settings.difficulty].label}, ${lengthLabel(S.game, state.settings.length)}`);
-  hudText("sbName0", nameOf(0));
-  hudText("sbName1", nameOf(1));
-  hudText("sbScore0", String(board.scores[0]));
-  hudText("sbScore1", String(board.scores[1]));
-  $("sbLeft").classList.toggle("up", turn?.player === 0 && phase !== "over");
-  $("sbRight").classList.toggle("up", turn?.player === 1 && phase !== "over");
+  const party = Boolean(S.lanes);
+  $("scoreboard").classList.toggle("hidden", party);
+  $("laneBoard").classList.toggle("hidden", !party);
+  if (party) laneBoard(state, frame, t);
+  else {
+    hudText("sbMode", `${DIFFICULTIES[state.settings.difficulty].label}, ${lengthLabel(S.game, state.settings.length)}`);
+    hudText("sbName0", nameOf(0));
+    hudText("sbName1", nameOf(1));
+    hudText("sbScore0", String(board.scores[0]));
+    hudText("sbScore1", String(board.scores[1]));
+    $("sbLeft").classList.toggle("up", turn?.player === 0 && phase !== "over");
+    $("sbRight").classList.toggle("up", turn?.player === 1 && phase !== "over");
+  }
 
   let banner = "";
   if (turn && phase !== "over" && !(state.over && t >= state.over.at)) {
     const live = S.screen === "playing";
-    const local = state.settings.mode === "local";
-    const keeping = turn.input === "keep";
-    const who = keeping ? turn.keeper : turn.player;
-    const mine = live && !local && S.mine[who];
-    if (keeping) banner = mine ? "You in goal" : `${nameOf(who)} in goal`;
-    else if (live && local && phase === "intro") banner = `${nameOf(who)} to shoot`;
-    else banner = mine ? "Your turn" : `${possessive(nameOf(who))} turn`;
+    if (party) {
+      const seat = seatOf(state, turn.player);
+      const watching = !live || S.view !== S.myLane;
+      const where = S.lanes.length > 1 && watching ? `, lane ${S.view + 1}` : "";
+      if (live && S.local && phase === "intro") banner = `${nameOf(seat)} to shoot`;
+      else if (live && !S.local && seat === S.me) banner = "Your turn";
+      else banner = `${possessive(nameOf(seat))} turn${where}`;
+    } else {
+      const local = state.settings.mode === "local";
+      const keeping = turn.input === "keep";
+      const who = keeping ? turn.keeper : turn.player;
+      const mine = live && !local && S.mine[who];
+      if (keeping) banner = mine ? "You in goal" : `${nameOf(who)} in goal`;
+      else if (live && local && phase === "intro") banner = `${nameOf(who)} to shoot`;
+      else banner = mine ? "Your turn" : `${possessive(nameOf(who))} turn`;
+    }
   }
   hudText("turnBanner", banner);
+  const away = party && S.myLane >= 0 && S.view !== S.myLane && S.screen !== "shared";
+  $("backLaneChip").classList.toggle("hidden", !away);
 
   const cond = turn?.cond;
   if (cond) {
@@ -715,6 +908,40 @@ function updateHud(state, frame, t) {
   renderTally(state, turn, t);
 }
 
+// A bowling party's board: who is on the lane showing, and (with more than
+// one lane) everyone's rank, as the scores stood at game time t.
+function laneBoard(state, frame, t) {
+  const lane = S.lanes[S.view];
+  const board = boardAt(state, t);
+  const up = frame.phase !== "over" && frame.turn && !(state.over && t >= state.over.at) ? frame.turn.player : -1;
+  const count = S.lanes.length;
+  const length = lengthLabel(S.game, state.settings.length);
+  hudText("lbMode", `${count > 1 ? `Lane ${S.view + 1} of ${count}, ` : ""}${DIFFICULTIES[state.settings.difficulty].label}, ${length}`);
+  const own = (seat) => (S.local ? S.screen !== "shared" : seat === S.me);
+  const players = lane.seats
+    .map((seat, k) => `<li class="lb-p${k === up ? " up" : ""}${own(seat) ? " me" : ""}"><span class="lb-name">${escapeHtml(nameOf(seat))}</span><span class="lb-score">${board.scores[k] ?? 0}</span></li>`)
+    .join("");
+  const list = $("lbPlayers");
+  if (list.dataset.html !== players) {
+    list.dataset.html = players;
+    list.innerHTML = players;
+  }
+  const many = count > 1;
+  $("lbToggle").classList.toggle("hidden", !many);
+  const open = many && (S.standingsOpen ?? window.innerWidth >= 900);
+  $("lbToggle").setAttribute("aria-expanded", String(open));
+  $("lbStandings").classList.toggle("hidden", !open);
+  if (!open) return;
+  const rows = standings(S.lanes, t)
+    .map((r) => `<li class="${own(r.player) ? "me" : ""}${r.lane === S.view ? " here" : ""}"><span class="st-rk">${r.rank}</span><span class="st-nm">${escapeHtml(nameOf(r.player))}</span><span class="st-ln">L${r.lane + 1}</span><span class="st-sc">${r.score}</span></li>`)
+    .join("");
+  const table = $("lbStandings");
+  if (table.dataset.html !== rows) {
+    table.dataset.html = rows;
+    table.innerHTML = rows;
+  }
+}
+
 function renderTally(state, turn, t) {
   const el = $("tally");
   if (!turn) {
@@ -758,7 +985,7 @@ function hint(state, frame) {
   if (S.sentShot === turn.i) return "";
   if (turn.input === "keep") return S.controls.keepHint;
   // Only until the first shot of the match.
-  return state.turns.some((d) => S.mine[d.player] && d.human) ? "" : S.controls.hint;
+  return state.turns.some((d) => d.human && (S.lanes ? isMineK(d.player) : S.mine[d.player])) ? "" : S.controls.hint;
 }
 
 // The ink canvas follows the window, at the device's pixel density.
@@ -778,6 +1005,107 @@ function sizeInk() {
   inkCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 
+/* ---- a bowling party's other lanes ---- */
+
+// Each lane other than the one showing is a tile: a small 2D canvas the
+// scene paints that lane into (js/scene.js, as info.minis), with the
+// lane's number, who is bowling and the scores laid over it as text. The
+// strip sits outside the stage, so touching a tile never aims.
+const TILE_W = 116;
+const TILE_H = 80;
+const tiles = { list: [] };
+
+function buildTiles(count) {
+  const strip = $("miniStrip");
+  strip.textContent = "";
+  tiles.list = [];
+  strip.classList.add("hidden");
+  if (count < 2) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  for (let lane = 0; lane < count; lane++) {
+    const el = document.createElement("button");
+    el.type = "button";
+    el.className = "mini";
+    el.dataset.lane = String(lane);
+    el.setAttribute("aria-label", `Watch lane ${lane + 1}`);
+    const canvas = document.createElement("canvas");
+    canvas.className = "mini-canvas";
+    canvas.width = Math.round(TILE_W * dpr);
+    canvas.height = Math.round(TILE_H * dpr);
+    canvas.setAttribute("aria-hidden", "true");
+    const tag = document.createElement("span");
+    tag.className = "mini-lane";
+    tag.textContent = `Lane ${lane + 1}`;
+    const who = document.createElement("span");
+    who.className = "mini-who";
+    const scores = document.createElement("span");
+    scores.className = "mini-scores";
+    const cap = document.createElement("span");
+    cap.className = "mini-cap";
+    cap.append(who, scores);
+    el.append(canvas, tag, cap);
+    strip.append(el);
+    tiles.list.push({ lane, el, canvas, who, scores, text: "", live: false });
+  }
+}
+
+function showStrip(on) {
+  $("miniStrip").classList.toggle("hidden", !on || tiles.list.length === 0);
+}
+
+// Beside the result panel on a wide screen, above it on a narrow one, so
+// the tiles are never under it.
+function placeStrip() {
+  const strip = $("miniStrip");
+  const sheet = S.screen === "result" || S.screen === "shared";
+  strip.classList.toggle("by-sheet", sheet);
+  let left = "";
+  let bottom = "";
+  if (sheet) {
+    const r = $("result").getBoundingClientRect();
+    if (window.innerWidth >= 900) left = `${Math.round(r.right + 14)}px`;
+    else bottom = `${Math.max(0, Math.round(window.innerHeight - r.top + 8))}px`;
+  }
+  if (strip.style.getPropertyValue("--strip-left") !== left) strip.style.setProperty("--strip-left", left);
+  if (strip.style.getPropertyValue("--strip-bottom") !== bottom) strip.style.setProperty("--strip-bottom", bottom);
+}
+
+function updateTiles(t) {
+  const on = S.lanes.length > 1;
+  showStrip(on);
+  if (!on) return;
+  placeStrip();
+  for (const tile of tiles.list) {
+    const here = tile.lane === S.view;
+    tile.el.classList.toggle("hidden", here);
+    if (here) continue;
+    const lane = S.lanes[tile.lane];
+    const st = lane.state;
+    const f = frameOf(st, t);
+    const done = Boolean(st.over && t >= st.over.at);
+    const bowling = Boolean(f.turn) && f.phase !== "over" && !done;
+    const board = boardAt(st, t);
+    const who = done ? "Finished" : bowling ? nameOf(lane.seats[f.turn.player]) : "";
+    const scores = lane.seats.map((seat, k) => `${nameOf(seat)} ${board.scores[k] ?? 0}`).join(" \u00b7 ");
+    const text = `${who}|${scores}`;
+    if (text !== tile.text) {
+      tile.text = text;
+      tile.who.textContent = who;
+      tile.scores.textContent = scores;
+    }
+    tile.el.classList.toggle("bowling", bowling && f.phase !== "intro" && f.phase !== "settle");
+    tile.el.classList.toggle("mine", tile.lane === S.myLane);
+  }
+}
+
+// Shows lane `l` big.
+function setView(l) {
+  if (!S.lanes || l < 0 || l >= S.lanes.length) return;
+  S.view = l;
+  S.match = S.lanes[l].state;
+  if (replay.lanes) replay.setView(l);
+}
+
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(100, Math.max(0, now - (S.lastFrame || now)));
@@ -791,18 +1119,22 @@ function frame(now) {
     from = S.t;
     if (!S.paused) S.t += dt;
     t = S.t;
-    driveLive(state);
+    if (S.lanes) {
+      snapToMyTurn();
+      driveLanes();
+    } else driveLive(state);
     state = S.match;
   } else if ((S.screen === "result" || S.screen === "shared") && replay.state) {
-    state = replay.state;
+    state = S.lanes ? S.lanes[S.view].state : replay.state;
     const wasPlaying = replay.playing;
     const tick = replay.tick(dt);
     t = tick.to;
-    if (wasPlaying && !replay.playing && t >= (state.over?.at ?? 0)) setFolded(false);
+    if (wasPlaying && !replay.playing && t >= ((S.lanes ? lanesOver(S.lanes)?.at : state.over?.at) ?? 0)) setFolded(false);
     from = tick.jump ? t : tick.from;
   } else {
     inkCtx.clearRect(0, 0, ink.width, ink.height);
     setInk(false);
+    showStrip(false);
     setRain(0);
     if (S.world) render({ state: null, t: now, turn: null, phase: "over", since: 0, aim: null });
     return;
@@ -813,10 +1145,11 @@ function frame(now) {
   let aim = null;
   if (turn && (fr.phase === "aim" || fr.phase === "intro")) {
     const own = S.screen === "playing" && turn === state.next && ownsPending(turn);
-    const other = S.screen === "playing" && turn === state.next && !own ? S.remoteLive : null;
+    const other = S.screen === "playing" && turn === state.next && !own ? (S.lanes ? S.laneLive[S.view] ?? null : S.remoteLive) : null;
     aim = S.controls.view(turn, Math.max(0, t - turn.aimStart), ctxFor(state, turn), state, own, other);
   }
   const info = { state, t, turn, phase: fr.phase, since: fr.since, aim, preview: turn === state.next ? S.keepPreview : null, dt };
+  if (S.lanes) addLanesInfo(info, fr, aim, t);
 
   // Sounds and callouts as moments pass, played forwards only.
   //
@@ -827,18 +1160,24 @@ function frame(now) {
   // little way back (from the whistle on, for a kick the keeper waited
   // on, so the whistle is not blown twice).
   const live = S.screen === "playing";
-  const fresh = live ? Math.min(S.heardTurns ?? 0, state.turns.length) : Infinity;
+  const fresh = live ? Math.min(S.heard[S.lanes ? S.view : 0] ?? 0, state.turns.length) : Infinity;
   if (t > from) {
     for (let k = Math.max(0, Math.min(fresh, turnAt(state, from) - 1)); k < state.turns.length; k++) {
       const done = state.turns[k];
       if (done.start > t) break;
       const since = k >= fresh ? Math.min(from, Math.max(done.input === "keep" ? done.aimStart + 200 : done.start, from - CATCH_UP_MS)) : from;
-      soundsAt(done, t, since);
+      soundsAt(done, t, since, state);
     }
     // The turn still waiting on a person: the whistle before the bot's kick.
-    if (live && state.next?.input === "keep") soundsAt(state.next, t, from);
+    if (live && state.next?.input === "keep") soundsAt(state.next, t, from, state);
+    // And the rails rising for a person's ball, which is not played yet.
+    if (live && S.game === "bowling" && state.next) railsUp(state, state.next, t, from);
+    if (S.lanes) distantSounds(t, from);
   }
-  if (live) S.heardTurns = state.turns.length;
+  if (live) {
+    if (S.lanes) S.lanes.forEach((lane, l) => (S.heard[l] = lane.state.turns.length));
+    else S.heard[0] = state.turns.length;
+  }
   // The heart, heard when it races on a person's own shot.
   if (S.screen === "playing" && turn && turn === state.next && ownsPending(turn) && fr.phase === "aim" && turn.cond.pressure >= 0.45) {
     if (now - S.lastBeat > 60000 / turn.cond.bpm) {
@@ -860,6 +1199,7 @@ function frame(now) {
   }
 
   updateHud(state, fr, t);
+  if (S.lanes) updateTiles(t);
   const h = hint(state, fr);
   hudText("tapHint", h);
   show("tapHint", Boolean(h));
@@ -873,7 +1213,86 @@ function frame(now) {
   // canvas never lingers on screen.
   setInk(Boolean(S.world?.ink?.(inkCtx, info)));
 
-  if (S.screen === "playing" && S.match.over && S.t >= S.match.over.at + 200) endMatch();
+  if (S.screen === "playing") {
+    const over = S.lanes ? lanesOver(S.lanes) : S.match.over;
+    if (over && S.t >= over.at + 200) endMatch();
+  }
+}
+
+// Each lane's players' names, for the monitors over the lanes: the same
+// arrays frame to frame, so the scene redraws a board only when they change.
+const laneNames = { lanes: null, names: null, list: [] };
+function namesOnLanes() {
+  if (laneNames.lanes !== S.lanes || laneNames.names !== S.names) {
+    laneNames.lanes = S.lanes;
+    laneNames.names = S.names;
+    laneNames.list = S.lanes.map((lane) => lane.seats.map((seat) => nameOf(seat)));
+  }
+  return laneNames.list;
+}
+
+// The scene's view of every lane, and the tiles for the ones not showing.
+function addLanesInfo(info, fr, aim, t) {
+  const playing = S.screen === "playing";
+  const names = namesOnLanes();
+  info.lanes = S.lanes.map((lane, l) => {
+    if (l === S.view) return { lane: l, state: lane.state, turn: fr.turn, phase: fr.phase, since: fr.since, aim, names: names[l] };
+    const f = frameOf(lane.state, t);
+    let a = null;
+    if (f.turn && (f.phase === "aim" || f.phase === "intro")) {
+      const own = playing && f.turn === lane.state.next && ownsPending(f.turn);
+      const other = playing && f.turn === lane.state.next && !own ? S.laneLive[l] ?? null : null;
+      a = S.controls.view(f.turn, Math.max(0, t - f.turn.aimStart), ctxFor(lane.state, f.turn), lane.state, own, other);
+    }
+    return { lane: l, state: lane.state, turn: f.turn, phase: f.phase, since: f.since, aim: a, names: names[l] };
+  });
+  info.laneCount = S.lanes.length;
+  info.view = S.view;
+  info.mine = S.myLane;
+  info.minis = tiles.list.filter((tile) => tile.lane !== S.view).map((tile) => ({ lane: tile.lane, canvas: tile.canvas }));
+}
+
+// A bowling party's live play: this device's own turn and its shot clock,
+// and on the host the other people's, to play for them if they run out of
+// time or are gone. The bots on every lane play themselves, in js/sim.js.
+function driveLanes() {
+  const st = myState();
+  const mine = st?.next;
+  if (mine?.input && ownsPending(mine)) {
+    if (S.ownTurn !== mine.i) {
+      S.ownTurn = mine.i;
+      S.controls.begin(mine);
+    }
+    const ms = S.t - mine.aimStart;
+    const clock = st.settings.clock;
+    if (S.sentShot !== mine.i && ms >= 0 && clock && ms >= clock * 1000) commit(S.controls.timeout(clock * 1000));
+  }
+  if (S.party?.role !== "host") return;
+  S.lanes.forEach((lane, l) => {
+    const turn = lane.state.next;
+    if (!turn?.input || ownsPending(turn)) return;
+    const ms = S.t - turn.aimStart;
+    const clock = lane.state.settings.clock;
+    const gone = S.party.present && !S.party.present(lane.seats[turn.player]);
+    // The host referees a person who has gone quiet past the shot clock, or
+    // whose device is gone and has kept the lane waiting 15 seconds: the
+    // ball goes where their hands were last seen, or a soft straight one.
+    if (!((clock && ms > clock * 1000 + 2500) || (gone && ms > 15000))) return;
+    const shot = S.controls.timeout(clock ? clock * 1000 : Math.round(ms), S.laneLive[l] ?? null);
+    if (!shot || feedLane(S.lanes, l, shot).error) return;
+    S.record.laneShots[l].push(shot);
+    S.laneLive[l] = null;
+    S.party.changed?.();
+  });
+}
+
+// When this device's own turn on its own lane begins, the lane showing
+// goes back to it, once for the turn (so a tap away during it stays).
+function snapToMyTurn() {
+  const turn = myState()?.next;
+  if (!turn?.input || !ownsPending(turn) || S.t < turn.start || S.snapped === turn.i) return;
+  S.snapped = turn.i;
+  if (S.view !== S.myLane) setView(S.myLane);
 }
 
 // The person's turn: the shot clock, the keeper's deadline, and the
@@ -935,12 +1354,100 @@ function endMatch() {
   if (S.ticket) S.finishing = api.finish(S.ticket.id, S.record).catch(() => null);
   S.party?.ended?.();
   S.playedAt = Date.now();
+  if (S.lanes) {
+    showLanesResult({ live: true });
+    return;
+  }
   showResult(state, { live: true });
+}
+
+// A bowling party's result: the standings, this device's place, and the
+// replay of every lane. `shared` is set for a replay from a link, where
+// nobody is "you".
+function showLanesResult({ shared = null } = {}) {
+  sheets("result");
+  show("hud", true);
+  const over = lanesOver(S.lanes);
+  const table = standings(S.lanes);
+  const top = table.filter((row) => row.rank === 1);
+  const mine = !shared && !S.local ? table.find((row) => row.player === S.me) : null;
+  let title;
+  if (shared) title = "Replay";
+  else if (over.by === "quit") title = "Stopped";
+  else if (top.length > 1) title = "A tie for first";
+  else if (mine?.rank === 1) title = "You win";
+  else title = `${nameOf(top[0].player)} wins`;
+  $("resultTitle").textContent = title;
+  const place = mine && over.by !== "quit" ? `You came ${ordinal(mine.rank)} of ${table.length}. ` : "";
+  $("resultReason").textContent = `${place}${lanesEndLine()}`;
+
+  // The standings, best first.
+  const head = `<div class="st-row st-head" role="row"><span role="columnheader">#</span><span role="columnheader">Player</span><span role="columnheader">Lane</span><span role="columnheader">Score</span><span role="columnheader" title="Strikes and spares">X and /</span></div>`;
+  const rows = table.map((row) => {
+    const turns = S.lanes[row.lane].state.turns.filter((d) => d.player === row.k);
+    const own = shared ? false : S.local ? true : row.player === S.me;
+    return `<div class="st-row${own ? " me" : ""}" role="row"><span role="cell">${row.rank}</span><span class="st-who" role="cell">${escapeHtml(nameOf(row.player))}</span><span role="cell">${row.lane + 1}</span><span role="cell">${row.score}</span><span role="cell">${turns.filter((d) => d.result.strike).length} and ${turns.filter((d) => d.result.spare).length}</span></div>`;
+  });
+  $("resultStandings").innerHTML = head + rows.join("");
+  show("resultStandings", true);
+
+  // Your own breakdown; in a replay from a link, nobody's.
+  const seat = shared ? -1 : S.local ? 0 : S.me;
+  show("resultScoreLine", seat >= 0);
+  show("breakdown", seat >= 0);
+  show("newBest", false);
+  if (seat >= 0) {
+    const row = table.find((r) => r.player === seat);
+    const result = row.rank === 1 ? (top.length > 1 ? "draw" : "win") : "lose";
+    const s = S.lanes[row.lane].state.settings;
+    const score = matchScore(S.lanes[row.lane].state.points[row.k], { difficulty: s.difficulty, length: s.length, result });
+    $("resultScore").textContent = `${fmt(score)} points`;
+    renderLanesBreakdown(row, result);
+  }
+  $("seedCode").textContent = S.lanes[0].state.seed;
+  $("copySeedLabel").textContent = "Copy";
+  $("againLabel").textContent = shared ? "Play this game" : "Play again";
+  $("shareLabel").textContent = "Share replay";
+  renderScoring(shared);
+
+  // The replay shows every lane, starting on this device's own.
+  setView(S.myLane >= 0 ? S.myLane : 0);
+  replay.load(S.lanes[0].state, S.lanes);
+  replay.setView(S.view);
+  setFolded(false);
+  $("resultTitle").focus({ preventScroll: true });
+  if (getSettings().auto_replay || shared) setTimeout(() => replay.lanes === S.lanes && startReplay(), OVERVIEW_MS);
+}
+
+// The rows under a bowler's score: what made it, on their own lane.
+function renderLanesBreakdown(row, result) {
+  const st = S.lanes[row.lane].state;
+  const s = st.settings;
+  const mine = st.turns.filter((d) => d.player === row.k);
+  const player = S.record.players[row.player];
+  const rows = [];
+  if (S.local) rows.push(["Player", nameOf(row.player)]);
+  rows.push(["Place", `${ordinal(row.rank)} of ${S.record.players.length}`]);
+  rows.push(["Shot points", fmt(st.points[row.k])]);
+  rows.push(["Difficulty", `${DIFFICULTIES[s.difficulty].label}, ${DIFFICULTIES[s.difficulty].percent}%`]);
+  rows.push(["Length", `${lengthLabel(S.game, s.length)}, ${LENGTHS[s.length].percent}%`]);
+  rows.push(["Shot clock", `${CLOCKS[s.clock].label}, ${CLOCKS[s.clock].percent}%`]);
+  if (result === "win") rows.push(["Win", "+25%"]);
+  if (result === "draw") rows.push(["Draw", "+10%"]);
+  rows.push(["Bowling score", String(row.score)]);
+  rows.push(["Strikes and spares", `${mine.filter((d) => d.result.strike).length} and ${mine.filter((d) => d.result.spare).length}`]);
+  rows.push(["Ball", `${BALL_LB[player.level]} lb`]);
+  if (player.bumpers) rows.push(["Gutter guide", "Up, 8 a pin"]);
+  rows.push(["Fastest heart", `${Math.max(0, ...mine.map((d) => d.cond.bpm))} bpm`]);
+  $("breakdown").innerHTML = rows.map(([k, v]) => `<div class="breakdown-row"><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd></div>`).join("");
 }
 
 function showResult(state, { live = false, shared = null } = {}) {
   sheets("result");
   show("hud", true);
+  show("resultStandings", false);
+  show("resultScoreLine", true);
+  show("breakdown", true);
   const r = resultFor(state, 0);
   const versus = state.settings.mode === "bot";
   const me = S.mine[1] && !S.mine[0] ? 1 : 0;
@@ -1029,7 +1536,7 @@ function renderScoring(shared) {
   show("submitForm", ok);
   show("notScored", !ok);
   if (ok) $("nameInput").value = getSettings().name ?? "";
-  else $("notScored").textContent = S.match?.over?.by === "quit" ? "Stopped part way, so it is not scored." : S.unscored ?? "Not added to the leaderboard.";
+  else $("notScored").textContent = (S.lanes ? lanesOver(S.lanes)?.by : S.match?.over?.by) === "quit" ? "Stopped part way, so it is not scored." : S.unscored ?? "Not added to the leaderboard.";
 }
 
 async function submit(name) {
@@ -1098,7 +1605,7 @@ async function shareReplay() {
 }
 
 // A replay from a link: the match played back, nothing to submit.
-export async function openShared({ record, state, name = null, verified = false, id = null, playedAt = null }) {
+export async function openShared({ record, state, lanes = null, name = null, verified = false, id = null, playedAt = null }) {
   leaveMatch();
   S.game = record.game;
   const world = await useWorld(S.game);
@@ -1108,13 +1615,31 @@ export async function openShared({ record, state, name = null, verified = false,
   }
   S.world = world;
   S.controls = createControls(S.game, world);
-  S.match = state;
   S.record = record;
   S.ticket = null;
-  S.names = record.names ?? [name ?? "Player", "Bot"];
   S.mine = [true, false];
   S.shared = { record, name, verified, id };
   S.playedAt = playedAt;
+  S.heard = [];
+  S.laneLive = {};
+  if (lanes) {
+    // A bowling party: every lane, the first showing, and nobody is "you".
+    S.lanes = lanes;
+    S.local = false;
+    S.me = -1;
+    S.myLane = -1;
+    S.myK = -1;
+    S.view = 0;
+    S.matchSettings = null;
+    S.match = lanes[0].state;
+    S.names = record.names ?? record.players.map((_, k) => `Player ${k + 1}`);
+    buildTiles(lanes.length);
+    S.screen = "shared";
+    showLanesResult({ shared: S.shared });
+    return;
+  }
+  S.match = state;
+  S.names = record.names ?? [name ?? "Player", "Bot"];
   S.screen = "shared";
   showResult(state, { shared: S.shared });
 }
@@ -1167,6 +1692,21 @@ function shotInfo() {
   const st = replay.state;
   const s = st.settings;
   const shared = S.screen === "shared";
+  if (S.lanes) {
+    const top = standings(S.lanes).filter((row) => row.rank === 1);
+    const quit = lanesOver(S.lanes)?.by === "quit";
+    return {
+      name: (shared ? S.shared?.name : S.me >= 0 ? nameOf(S.me) : nameOf(0)) || "",
+      title: quit ? "Stopped part way" : top.length > 1 ? `A tie for first at ${top[0].score}` : `${nameOf(top[0].player)} won with ${top[0].score}`,
+      score: null,
+      game: GAMES[s.game].label,
+      difficulty: DIFFICULTIES[s.difficulty].label,
+      length: `${lengthLabel(s.game, s.length)}, ${S.record.players.length} players on ${S.lanes.length} ${S.lanes.length === 1 ? "lane" : "lanes"}`,
+      weather: "",
+      seed: st.seed,
+      playedAt: S.playedAt ?? null,
+    };
+  }
   const me = S.mine?.[1] && !S.mine?.[0] ? 1 : 0;
   const board = st.turns.at(-1)?.board;
   const scores = board ? `${board.scores[me]} to ${board.scores[1 - me]}` : "";
@@ -1266,6 +1806,14 @@ export function initGame({ onFriend }) {
     if (document.visibilityState === "hidden" && S.screen === "playing" && !S.party) setPaused(true);
   });
   $("pauseVeil").addEventListener("click", () => setPaused(false));
+  $("miniStrip").addEventListener("click", (e) => {
+    const tile = e.target.closest("[data-lane]");
+    if (tile) setView(Number(tile.dataset.lane));
+  });
+  $("backLaneChip").addEventListener("click", () => setView(S.myLane));
+  $("lbToggle").addEventListener("click", () => {
+    S.standingsOpen = !(S.standingsOpen ?? window.innerWidth >= 900);
+  });
 
   bindSetup();
   replay.init();
@@ -1278,6 +1826,10 @@ export function initGame({ onFriend }) {
   $("restartBtn").addEventListener("click", () => {
     const s = S.match?.settings;
     if (!s) return;
+    if (S.lanes) {
+      if (S.local) startMatch({ mode: "local", names: S.names, settings: S.matchSettings });
+      return;
+    }
     const seed = S.chosenSeed ? S.match.seed : null;
     startMatch({ mode: s.mode, names: s.mode === "local" ? S.names : null, seed, settings: againSettings(s) });
   });
@@ -1290,6 +1842,11 @@ export function initGame({ onFriend }) {
     const s = st?.settings ?? setupSettings();
     if (s.mode === "party") {
       S.party?.again?.();
+      return;
+    }
+    // Two people on one device play again with the same guides.
+    if (S.lanes && S.matchSettings) {
+      startMatch({ mode: "local", names: S.names, settings: S.matchSettings });
       return;
     }
     startMatch({ mode: s.mode, names: s.mode === "local" ? S.names : null, settings: againSettings(s) });
@@ -1344,3 +1901,39 @@ function syncSound() {
 }
 
 export const busy = () => S.screen === "playing";
+
+/* ---- a test hook ---- */
+
+// With ?dev=lanes in the address, window.devLanes starts a bowling party
+// on this device with bots, to see the tiles and the standings without a
+// network: devLanes.start(6, 3) is one person and five bots on three
+// lanes. devLanes.bowl() bowls the person's ball now, and devLanes.finish()
+// plays the person's balls out and runs the clock to the end. It does
+// nothing without the parameter.
+if (new URLSearchParams(location.search).get("dev") === "lanes") {
+  const SHOT = [200, 700, 0, 0, 650, 0];
+  window.devLanes = {
+    start(count = 6, lanes = 3, { length = "short", bumpers = true } = {}) {
+      const levels = ["easy", "medium", "hard"];
+      const where = spreadLanes(count, lanes);
+      const players = Array.from({ length: count }, (_, k) => ({ bot: k > 0, level: levels[k % 3], bumpers: k === 0 && bumpers, lane: where[k] }));
+      const names = players.map((p, k) => (k === 0 ? "You" : `Bot ${k}`));
+      return startMatch({ mode: "party", names, settings: { game: "bowling", difficulty: "medium", length, clock: 0, players, lanes } });
+    },
+    bowl() {
+      const turn = myState()?.next;
+      if (turn && ownsPending(turn)) commit([...SHOT]);
+    },
+    finish() {
+      for (let guard = 0; guard < 200 && !lanesOver(S.lanes); guard++) {
+        const turn = myState()?.next;
+        if (!turn || !ownsPending(turn)) break;
+        commit([...SHOT]);
+      }
+      const over = lanesOver(S.lanes);
+      if (over) S.t = Math.max(S.t, over.at + 250);
+    },
+    view: setView,
+    state: S,
+  };
+}

@@ -16,8 +16,9 @@ const PEER_PREFIX = "uwushooty-";
 const CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXYZ23456789";
 export const CODE_LENGTH = 6;
 // A guest on an older build is told to reload, so both ends of a match
-// play by the same rules and physics.
-export const PROTOCOL_VERSION = 1;
+// play by the same rules and physics. Version 2 is the bowling party: a
+// seat list, shots and aims that name their lane, and the gutter guide.
+export const PROTOCOL_VERSION = 2;
 const CONNECT_TIMEOUT_MS = 15000;
 export const RELAY_TIMEOUT_MS = 20000; // allocating a relay adds a little time
 
@@ -258,6 +259,9 @@ export class Host extends Connection {
         this.setStatus("error", { message: describePeerError(error), taken: true });
         return;
       }
+      // The broker saying a guest that was mid way through joining has gone
+      // is no fault of the host's own, and with several guests it happens.
+      if (error?.type === "peer-unavailable") return;
       // Guests already attached do not need the broker.
       if (this.links.size > 0 && BROKER_ERRORS.has(error?.type)) return;
       this.setStatus("error", { message: describePeerError(error) });
@@ -326,6 +330,11 @@ export class Guest extends Connection {
     super();
     this.link = null;
     this.timer = null;
+  }
+
+  // This device's id on the broker, once it has one: how a seat list names it.
+  get id() {
+    return this.peer?.id ?? null;
   }
 
   // `iceServers` left out means STUN only; the relay attempt passes

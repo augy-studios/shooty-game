@@ -22,7 +22,7 @@ import { endpoint, HttpError, clientKey, gameId, limit } from "../_lib/http.js";
 import { cleanName } from "../_lib/names.js";
 import { rest } from "../_lib/supabase.js";
 import { readRecord } from "../_lib/verify.js";
-import { runRecord } from "../../js/sim.js";
+import { playRecord } from "../../js/lanes.js";
 
 const ID_ALPHABET = "23456789abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ";
 const ID_LENGTH = 8;
@@ -84,8 +84,8 @@ async function fromGame(body) {
 }
 
 async function fromRecord(body) {
-  const record = readRecord(body.record);
-  if (runRecord(record).error) throw new HttpError(400, "bad_record", "Those shots do not make a match.");
+  const record = readRecord(body.record, { lanes: true });
+  if (playRecord(record).error) throw new HttpError(400, "bad_record", "Those shots do not make a match.");
   const played = playedAtOrNull(body.played_at);
   const stored = played ? { ...record, played_at: played } : record;
   return { id: await store({ verified: false, name: nameOrNull(body.name), body: stored }) };

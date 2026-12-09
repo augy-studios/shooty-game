@@ -30,9 +30,10 @@
 // the kickbacks, and drop into the pit or the gutters.
 //
 // With the gutter guide on, rails come up out of both gutters and the
-// ball comes off them instead of going in. It is the match's setting,
-// kept in the record (record.bumpers), and it scores eight a pin, not
-// ten.
+// ball comes off them instead of going in. It is each player's own: in a
+// match with the bot, the person's (record.bumpers; the bot bowls without
+// it, by rules 4), and with friends, each player's (record.players). It
+// scores eight a pin, not ten.
 //
 // Shot, as recorded: [press ms, release ms, x mm where it is let go,
 // across the foul line, angle in hundredths of a degree (to the right
@@ -536,17 +537,26 @@ export const PIN_SAMPLE_MS = SAMPLE_MS;
 export const bowling = {
   id: "bowling",
 
+  // Two players, one a person and one the bot or another person, both
+  // with the match's ball; or, on a party's lane, one to ten players each
+  // with their own ball (settings.players, from js/sim.js).
   setup(settings) {
     const count = { short: 3, standard: 5, long: 10 }[settings.length];
+    const n = settings.players?.length ?? 2;
+    const up = settings.bumpers === true;
     return {
       count,
-      bumpers: settings.bumpers === true,
-      frames: [[], []],
+      // Each player's gutter guide. By rules 4 the bot bowls without one
+      // and a party's players choose their own; before, one for both.
+      guide: settings.players
+        ? settings.players.map((p) => p.bumpers === true)
+        : [up, settings.rules >= 4 && settings.mode === "bot" ? false : up],
+      frames: Array.from({ length: n }, () => []),
       player: 0,
-      frame: [0, 0],
+      frame: Array(n).fill(0),
       rack: freshRack(),
       done: false,
-      t: TUNING[settings.difficulty],
+      tune: Array.from({ length: n }, (_, p) => TUNING[settings.players?.[p]?.level ?? settings.difficulty]),
     };
   },
 
@@ -570,26 +580,42 @@ export const bowling = {
 
   conditions(g, desc, ctx) {
     const p = desc.player;
+    const t = g.tune[p];
     // Indoors: still air on every ball.
     const wind = ctx.windFor(ctx.seedNum, ctx.i, 0, 0);
     const mine = credited(g.frames[p], g.count);
-    const theirs = credited(g.frames[1 - p], g.count);
     const lastFrame = desc.frame === g.count - 1;
+    const spareTry = desc.ball > 0 && desc.pins.length <= 3 ? 0.25 : 0;
+    let close;
+    let decisive;
+    if (g.frames.length > 1) {
+      // Against the best of the others on the lane.
+      let theirs = -Infinity;
+      g.frames.forEach((list, q) => {
+        if (q !== p) theirs = Math.max(theirs, credited(list, g.count));
+      });
+      close = Math.max(0, 1 - Math.abs(mine - theirs) / 40);
+      decisive = lastFrame ? (Math.abs(mine - theirs) <= 30 ? 1 : 0.3) : spareTry;
+    } else {
+      // Alone on a lane: the other lanes are out of sight of the sim.
+      close = 0.5;
+      decisive = lastFrame ? 0.6 : spareTry;
+    }
     const pressure = ctx.pressureOf({
       progress: desc.frame / Math.max(1, g.count - 1),
-      close: Math.max(0, 1 - Math.abs(mine - theirs) / 40),
-      decisive: lastFrame ? (Math.abs(mine - theirs) <= 30 ? 1 : 0.3) : desc.ball > 0 && desc.pins.length <= 3 ? 0.25 : 0,
+      close,
+      decisive,
       clock: ctx.settings.clock,
     });
     const base = ctx.base("bowling", wind, pressure);
     return {
       ...base,
-      lb: g.t.lb,
-      mass: g.t.mass,
-      vMax: g.t.vMax,
-      sway: g.t.sway * base.nerves,
-      err: g.t.err * base.nerves,
-      bumpers: g.bumpers,
+      lb: t.lb,
+      mass: t.mass,
+      vMax: t.vMax,
+      sway: t.sway * base.nerves,
+      err: t.err * base.nerves,
+      bumpers: g.guide[p],
     };
   },
 
@@ -635,7 +661,7 @@ export const bowling = {
 
   botShot(g, turn, ctx) {
     const cond = turn.cond;
-    const t = g.t;
+    const t = g.tune[turn.player];
     const standing = turn.pins;
     const full = standing.length === 10;
     const speedPick = t.botSpeed + 0.5 * (unit(ctx.seedNum, ctx.i, SALT.botAim, 9) - 0.5);
@@ -706,9 +732,9 @@ export const bowling = {
     const fresh = turn.pins.length === 10;
     const strike = fresh && down === 10;
     const spare = !fresh && standing.length === 0;
-    const raw = [0, 0];
+    const raw = Array(g.frames.length).fill(0);
     // Ten a pin, eight with the gutter guide up.
-    raw[p] = (after - before) * (g.bumpers ? 8 : 10);
+    raw[p] = (after - before) * (g.guide[p] ? 8 : 10);
     const gutter = r.gutterAt >= 0;
     let label;
     if (strike) label = "Strike";
@@ -756,26 +782,27 @@ export const bowling = {
     }
     if (over) {
       g.frame[p] += 1;
-      g.player = 1 - p;
-      if (g.frame[0] >= g.count && g.frame[1] >= g.count) g.done = true;
+      g.player = (p + 1) % g.frames.length;
+      if (g.frame.every((k) => k >= g.count)) g.done = true;
       g.rack = freshRack();
     } else g.rack = fresh ? freshRack() : r.standing.map((q) => ({ n: q.n, x: q.x, z: q.z }));
   },
 
   board(g) {
     return {
-      scores: [credited(g.frames[0], g.count), credited(g.frames[1], g.count)],
+      scores: g.frames.map((list) => credited(list, g.count)),
       frames: g.frames.map((list) => list.map((f) => [...f])),
       totals: g.frames.map((list) => frameScores(list, g.count)),
       count: g.count,
     };
   },
 
+  // The highest score wins; a tie at the top is a draw.
   outcome(g) {
-    const a = credited(g.frames[0], g.count);
-    const b = credited(g.frames[1], g.count);
-    if (a === b) return { winner: null };
-    return { winner: a > b ? 0 : 1 };
+    const scores = g.frames.map((list) => credited(list, g.count));
+    const best = Math.max(...scores);
+    const top = scores.filter((v) => v === best).length;
+    return { winner: top === 1 ? scores.indexOf(best) : null };
   },
 };
 
