@@ -415,9 +415,13 @@ export function create() {
     return true;
   }
 
-  // The god rays, stronger here than in kicks: the court is ringed by trees,
-  // so only gaps of sky between them cast them.
-  const RAYS_BOOST = 1.2;
+  // The god rays, a little softer here than in kicks: the sun sits just
+  // over the backboard, so at full strength the beams, the flare round the
+  // sun and the bloom they feed wash the hoop out. The bloom is turned down
+  // a little too, for the same reason; lightning still lifts it.
+  const RAYS_BOOST = 0.8;
+  const BLOOM_SCALE = 0.6;
   const raysLevel = () => RAYS_BOOST * rain.raysLevel();
-  return { scene, camera, update, resize, setMode, bloomBoost: rain.bloomBoost, raysLevel, glint, weather: rain, ink, module: hoops };
+  const bloomBoost = () => BLOOM_SCALE * rain.bloomBoost();
+  return { scene, camera, update, resize, setMode, bloomBoost, raysLevel, glint, weather: rain, ink, module: hoops };
 }
