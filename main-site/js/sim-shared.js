@@ -55,8 +55,9 @@ export function pressureOf({ progress = 0, close = 0, decisive = 0, clock = 0, t
 
 /* ---- the weather ---- */
 
-// The games played outdoors. Darts is in a room, so it never rains on it.
-export const OUTDOOR = { archery: true, darts: false, hoops: true, kicks: true };
+// The games played outdoors. Darts is in a room and bowling in an alley,
+// so it never rains on them.
+export const OUTDOOR = { archery: true, darts: false, hoops: true, kicks: true, bowling: false };
 
 // Dry: what every match was before rules 2, and every indoor one.
 export const DRY = Object.freeze({ kind: "dry", wet: 0, tension: 0, label: "Dry" });

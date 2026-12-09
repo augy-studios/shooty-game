@@ -16,6 +16,11 @@
 // was lost in the weather. It dips to half for as long as the sound lasts
 // (a second at most) and swells back.
 //
+// The bowling sounds (the roll, the pins, the gutter, the bumpers and the
+// ball return) are recordings from myinstants.com, trimmed and normalised
+// like the rest. The roll is a seamless loop whose volume and pitch follow
+// the ball down the lane, on the master bus rather than the weather's.
+//
 // Nothing plays until the first tap, which is when a browser allows an
 // AudioContext to start.
 
@@ -39,6 +44,17 @@ const FILES = {
   thunder: "/sounds/Thunder.mp3",
   rainThunder: "/sounds/RainAndThunder.mp3",
   splash: "/sounds/splash.mp3",
+  bowlRoll: "/sounds/bowl-roll.mp3",
+  bowlRelease: "/sounds/bowl-release.mp3",
+  bowlPinHit: "/sounds/bowl-pin-hit.mp3",
+  bowlPinsFall: "/sounds/bowl-pins-fall.mp3",
+  bowlStrike: "/sounds/bowl-strike.mp3",
+  bowlGutter: "/sounds/bowl-gutter.mp3",
+  bowlBumper: "/sounds/bowl-bumper.mp3",
+  bowlBumpersUp: "/sounds/bowl-bumpers-up.mp3",
+  bowlPit: "/sounds/bowl-pit.mp3",
+  bowlReturn: "/sounds/bowl-return.mp3",
+  bowlRack: "/sounds/bowl-rack.mp3",
 };
 
 // Thunder comes in three takes, as stack-game cuts them: the clap in
@@ -58,6 +74,7 @@ const DUCK = 0.5;
 const buffers = {};
 let wind = null;
 let rain = null;
+let roll = null;
 let muted = false;
 
 function ensure() {
@@ -248,6 +265,27 @@ export function setRain(level) {
   }
   const on = enabled() ? level : 0;
   rain.gain.gain.setTargetAtTime(0.42 * on, ctx.currentTime, on ? 0.6 : 0.15);
+}
+
+// The bowling ball rolling, looped, at `level` 0 (still) to 1 (full
+// speed), and `rate` for its pitch. Level 0 only silences it.
+export function setRoll(level, rate = 1) {
+  if (!ctx) return;
+  if (!roll) {
+    if (!buffers.bowlRoll) return;
+    const src = ctx.createBufferSource();
+    src.buffer = buffers.bowlRoll;
+    src.loop = true;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    src.connect(gain).connect(master);
+    src.start();
+    roll = { src, gain };
+  }
+  const on = enabled() ? Math.max(0, Math.min(1, level)) : 0;
+  const t = ctx.currentTime;
+  roll.gain.gain.setTargetAtTime(0.55 * on, t, 0.06);
+  roll.src.playbackRate.setTargetAtTime(Math.max(0.6, Math.min(1.4, rate)), t, 0.06);
 }
 
 // One thunderclap from a strike `km` away: closer is louder and sharper,

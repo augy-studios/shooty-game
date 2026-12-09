@@ -38,7 +38,7 @@
 //    modules, so every game draws offline. The recordings under /sounds/
 //    are precached too; the bowstring, wind and heartbeat are synthesised.
 
-const VERSION = "uwushooty-v14";
+const VERSION = "uwushooty-v15";
 
 const SHELL = `uwushooty-shell-${VERSION}`;
 
@@ -80,6 +80,7 @@ const PRECACHE = [
   "/js/scene-darts.js",
   "/js/scene-hoops.js",
   "/js/scene-kicks.js",
+  "/js/scene-bowling.js",
   "/js/scene-props.js",
   "/js/godrays.js",
   "/js/scene-weather.js",
@@ -91,6 +92,7 @@ const PRECACHE = [
   "/js/sim-darts.js",
   "/js/sim-hoops.js",
   "/js/sim-kicks.js",
+  "/js/sim-bowling.js",
   "/js/sim-shared.js",
   "/js/theme.js",
   "/js/tray.js",
@@ -113,6 +115,17 @@ const PRECACHE = [
   "/vendor/three/examples/jsm/shaders/OutputShader.js",
   "/vendor/three/examples/jsm/shaders/SMAAShader.js",
 
+  "/sounds/bowl-bumper.mp3",
+  "/sounds/bowl-bumpers-up.mp3",
+  "/sounds/bowl-gutter.mp3",
+  "/sounds/bowl-pin-hit.mp3",
+  "/sounds/bowl-pins-fall.mp3",
+  "/sounds/bowl-pit.mp3",
+  "/sounds/bowl-rack.mp3",
+  "/sounds/bowl-release.mp3",
+  "/sounds/bowl-return.mp3",
+  "/sounds/bowl-roll.mp3",
+  "/sounds/bowl-strike.mp3",
   "/sounds/arrow-hit.mp3",
   "/sounds/arrow-whoosh.mp3",
   "/sounds/aww.mp3",

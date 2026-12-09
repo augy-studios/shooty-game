@@ -41,6 +41,8 @@ h1, h2, h3 { font-weight: normal; }
 
 /* Modals animate their own .hidden (theme.css); everything else just goes. */
 .hidden:not(.modal-backdrop) { display: none !important; }
+/* Bowling is indoors: no wind to show. */
+.wind-chip.gone { display: none; }
 
 .visually-hidden {
   position: absolute;
@@ -511,6 +513,8 @@ body {
 .field-note:empty { display: none; }
 .mode-toggle.thirds { grid-template-columns: repeat(3, 1fr); }
 .mode-toggle.quarters { grid-template-columns: repeat(4, 1fr); }
+.mode-toggle.fifths { grid-template-columns: repeat(5, 1fr); }
+.mode-toggle.fifths .mode-btn { font-size: 0.82rem; padding-left: 2px; padding-right: 2px; }
 .mode-btn { color: var(--muted-strong); }
 .mode-btn[aria-checked="true"] {
   background: var(--brand-fill);
@@ -616,6 +620,14 @@ body {
   box-shadow: var(--shadow);
   color: var(--ink);
   transition: transform 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+/* An odd card out at the end takes the whole row. */
+.game-card:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  justify-content: center;
+  gap: 12px;
+  padding: 12px 10px;
 }
 .game-card:hover {
   transform: translateY(-2px);
@@ -1189,6 +1201,7 @@ body {
   .update-notice p { flex-basis: 100%; }
   .sheet { padding: 14px; gap: 10px; }
   .mode-toggle.quarters .mode-btn { font-size: 0.8rem; padding: 8px 4px; }
+  .mode-toggle.fifths .mode-btn { font-size: 0.7rem; padding: 8px 1px; }
   .code-big { font-size: 2rem; }
   .countdown { font-size: 5.5rem; }
 }

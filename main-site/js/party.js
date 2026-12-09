@@ -111,7 +111,7 @@ function describe(settings) {
   if (!settings) return "";
   const g = GAMES[settings.game];
   const len = g.lengths[settings.length];
-  return `${g.label}, ${DIFFICULTIES[settings.difficulty].label}, ${len}${g.lengthUnit ? ` ${g.lengthUnit}` : ""}${settings.clock ? `, ${settings.clock} s a shot` : ""}.`;
+  return `${g.label}, ${DIFFICULTIES[settings.difficulty].label}, ${len}${g.lengthUnit ? ` ${g.lengthUnit}` : ""}${settings.clock ? `, ${settings.clock} s a shot` : ""}${settings.bumpers ? ", gutter guide up" : ""}.`;
 }
 
 function statusText() {
@@ -191,7 +191,7 @@ const joinLink = (code) => `${location.origin}/join?id=${code}`;
 function hostSettings() {
   const game = currentGame();
   const g = getSettings().games[game];
-  return { game, difficulty: g.difficulty, length: g.length, clock: g.clock };
+  return { game, difficulty: g.difficulty, length: g.length, clock: g.clock, bumpers: game === "bowling" && g.bumpers === true };
 }
 
 async function startHosting() {
@@ -435,7 +435,8 @@ function onGuestStatus(guest, detail) {
 
 function cleanSettings(s) {
   if (!s || typeof s !== "object") return null;
-  return { game: cleanGame(s.game), difficulty: cleanDifficulty(s.difficulty), length: cleanLength(s.length), clock: cleanClock(s.clock) };
+  const game = cleanGame(s.game);
+  return { game, difficulty: cleanDifficulty(s.difficulty), length: cleanLength(s.length), clock: cleanClock(s.clock), bumpers: game === "bowling" && s.bumpers === true };
 }
 
 function onGuestMessage(message) {

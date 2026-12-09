@@ -5,7 +5,7 @@
     <meta charset="utf-8">
     <title>uwuShooty | UwU Apps</title>
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="description" content="Archery, darts, hoops and penalty kicks. Read the wind, steady your nerves, and beat the bot or a friend.">
+    <meta name="description" content="Archery, darts, hoops, penalty kicks and ten-pin bowling. Read the wind, steady your nerves, and beat the bot or a friend.">
 
     <script>
         (function () {
@@ -65,7 +65,7 @@
     <meta property="og:url" content="https://shooty.uwuapps.org/" />
     <meta property="og:title" content="uwuShooty | UwU Apps" />
     <meta property="og:site_name" content="UwU Apps" />
-    <meta property="og:description" content="Archery, darts, hoops and penalty kicks. Read the wind, steady your nerves, and beat the bot or a friend." />
+    <meta property="og:description" content="Archery, darts, hoops, penalty kicks and ten-pin bowling. Read the wind, steady your nerves, and beat the bot or a friend." />
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -183,8 +183,9 @@
             <button class="game-card" type="button" data-game="darts"><span class="game-icon" data-icon="darts"></span><span class="game-name">Darts</span><span class="game-best" data-best="darts"></span></button>
             <button class="game-card" type="button" data-game="hoops"><span class="game-icon" data-icon="hoops"></span><span class="game-name">Hoops</span><span class="game-best" data-best="hoops"></span></button>
             <button class="game-card" type="button" data-game="kicks"><span class="game-icon" data-icon="kicks"></span><span class="game-name">Kicks</span><span class="game-best" data-best="kicks"></span></button>
+            <button class="game-card" type="button" data-game="bowling"><span class="game-icon" data-icon="bowling"></span><span class="game-name">Bowling</span><span class="game-best" data-best="bowling"></span></button>
         </div>
-        <p class="sheet-lead">Every shot rides the wind, and the hands shake more when it counts.</p>
+        <p class="sheet-lead">Every shot rides the wind (but for the bowling alley, which is indoors), and the hands shake more when it counts.</p>
     </section>
 
     <!-- One game's settings. -->
@@ -219,6 +220,15 @@
                 <button class="mode-btn" type="button" role="radio" aria-checked="false" data-clock="3">3 s</button>
             </div>
             <p class="field-note" id="scoreNote"></p>
+        </div>
+
+        <div class="field-group hidden" id="bumperGroup">
+            <p class="field-label" id="bumperLabel">Gutter guide</p>
+            <div class="mode-toggle" id="bumperPick" role="radiogroup" aria-labelledby="bumperLabel">
+                <button class="mode-btn" type="button" role="radio" aria-checked="true" data-bumpers="off">Off</button>
+                <button class="mode-btn" type="button" role="radio" aria-checked="false" data-bumpers="on">On</button>
+            </div>
+            <p class="field-note" id="bumperNote"></p>
         </div>
 
         <div class="field-group">
@@ -264,7 +274,7 @@
                 </div>
             </form>
         </div>
-        <p class="field-note">Matches with a friend are not added to the leaderboard. In Kicks, the computer keeps goal for both of you.</p>
+        <p class="field-note">Matches with a friend are not added to the leaderboard. In Kicks, the computer keeps goal for both of you; in Bowling, the gutter guide picked for the game is up for both.</p>
         <button id="friendBackBtn" class="btn btn-quiet pill" type="button"><span data-icon="back"></span>Back</button>
     </section>
 
@@ -364,11 +374,12 @@
                     <span data-icon="close"></span>
                 </button>
             </div>
-            <div class="mode-toggle quarters" id="boardGames" role="tablist" aria-label="Game">
+            <div class="mode-toggle fifths" id="boardGames" role="tablist" aria-label="Game">
                 <button class="mode-btn active" type="button" role="tab" data-game="archery" aria-selected="true" aria-controls="boardBody">Archery</button>
                 <button class="mode-btn" type="button" role="tab" data-game="darts" aria-selected="false" aria-controls="boardBody">Darts</button>
                 <button class="mode-btn" type="button" role="tab" data-game="hoops" aria-selected="false" aria-controls="boardBody">Hoops</button>
                 <button class="mode-btn" type="button" role="tab" data-game="kicks" aria-selected="false" aria-controls="boardBody">Kicks</button>
+                <button class="mode-btn" type="button" role="tab" data-game="bowling" aria-selected="false" aria-controls="boardBody">Bowling</button>
             </div>
             <div class="mode-toggle" id="boardTabs" role="tablist" aria-label="Board">
                 <button class="mode-btn active" type="button" role="tab" data-board="best" aria-selected="true" aria-controls="boardBody">Best score</button>
@@ -439,7 +450,8 @@
 
             <p class="mode-note">
                 From the keyboard: in Archery hold Space to draw, aim with the arrow keys and let go; in Darts,
-                Space or Enter stops each sweep. P pauses. Settings are kept in this browser.
+                Space or Enter stops each sweep; in Bowling the left and right arrows pick your spot, up and down angle the ball, Q and E
+                hook it, and holding Space sets the power, let go to bowl. P pauses. Settings are kept in this browser.
             </p>
         </div>
     </div>

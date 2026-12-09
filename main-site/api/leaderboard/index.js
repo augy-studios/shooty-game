@@ -1,4 +1,4 @@
-// GET /api/leaderboard?game=archery|darts|hoops|kicks&board=best|total
+// GET /api/leaderboard?game=archery|darts|hoops|kicks|bowling&board=best|total
 //   best  (default) -> { game, board, entries: [{ rank, name, score, result, difficulty, length, clock }] }
 //   total           -> { game, board, entries: [{ rank, name, total, matches, wins }] }
 // Public, no login, one row per name and game, cached briefly at the edge.
@@ -25,7 +25,7 @@ const BOARDS = {
 
 export default endpoint("GET", async ({ req, res }) => {
   const game = req.query?.game ?? "archery";
-  if (!GAME_IDS.includes(game)) throw new HttpError(400, "bad_game", "game is archery, darts, hoops or kicks.");
+  if (!GAME_IDS.includes(game)) throw new HttpError(400, "bad_game", "game is archery, darts, hoops, kicks or bowling.");
   const board = req.query?.board ?? "best";
   const spec = BOARDS[board];
   if (!spec) throw new HttpError(400, "bad_board", "board is best or total.");

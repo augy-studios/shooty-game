@@ -57,6 +57,13 @@ function inhuman(game, state) {
       if (shots.length >= 15 && shots.filter((t) => t.result.swish).length / shots.length >= 0.95) return true;
       break;
     }
+    case "bowling": {
+      // A bowler's swing takes a moment; a strike every ball is a script.
+      for (const t of mine) if (t.shot[1] - t.shot[0] < 80) quick += 1;
+      const firsts = mine.filter((t) => t.pins.length === 10);
+      if (firsts.length >= 8 && firsts.filter((t) => t.result.strike).length / firsts.length > 0.92 && state.settings.difficulty !== "easy") return true;
+      break;
+    }
     case "kicks": {
       for (const t of mine) if (t.input === "kick" && t.shot[0] >= 0 && t.shot[1] - t.shot[0] < 60) quick += 1;
       break;

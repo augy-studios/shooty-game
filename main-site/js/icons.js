@@ -62,11 +62,12 @@ export const icons = {
   seed: svg(`<path d="M5 9h14M5 15h14M10 4 8 20M16 4l-2 16"/>`),
   help: svg(`<circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8 1c0 1.7-2.4 2.2-2.4 3.7"/><circle cx="12" cy="17.3" r=".6" fill="currentColor"/>`),
 
-  // The four games.
+  // The five games.
   archery: svg(`<circle cx="11" cy="13" r="8"/><circle cx="11" cy="13" r="4.5"/><circle cx="11" cy="13" r="1.2" fill="currentColor"/><path d="M11 13 20 4M17 3.5l3 .5.5 3M15.5 5.5 18.5 8.5"/>`),
   darts: svg(`<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5.5"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.5 2.5M15.9 15.9l2.5 2.5M18.4 5.6l-2.5 2.5M8.1 15.9l-2.5 2.5"/>`),
   hoops: svg(`<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3v18"/><path d="M5.6 5.6C8 8 8 16 5.6 18.4M18.4 5.6C16 8 16 16 18.4 18.4"/>`),
   kicks: svg(`<circle cx="12" cy="12" r="9"/><path d="m12 7.5 4.3 3.1-1.6 5h-5.4l-1.6-5Z"/><path d="M12 3v4.5M16.3 10.6l4.3-1.4M14.7 15.6l2.6 3.7M9.3 15.6l-2.6 3.7M7.7 10.6 3.4 9.2"/>`),
+  bowling: svg(`<circle cx="9" cy="14" r="6.5"/><circle cx="7.3" cy="11.6" r=".9" fill="currentColor"/><circle cx="9.9" cy="11" r=".9" fill="currentColor"/><circle cx="9" cy="13.9" r=".9" fill="currentColor"/><path d="M18 3c-1.4 0-1.9 1.3-1.6 2.6.2.9-.9 1.6-.9 3.4 0 1.5.8 2.6.8 4.4 0 2-.9 3.4-.9 5.6 0 1.3.8 2 2.6 2s2.6-.7 2.6-2c0-2.2-.9-3.6-.9-5.6 0-1.8.8-2.9.8-4.4 0-1.8-1.1-2.5-.9-3.4C19.9 4.3 19.4 3 18 3Z"/><path d="M16.4 7h3.2"/>`),
 
   // The Edge Tray.
   chevron: svg(`<path d="m9 5 7 7-7 7"/>`),

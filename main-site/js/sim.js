@@ -32,8 +32,9 @@ import { archery } from "./sim-archery.js";
 import { darts } from "./sim-darts.js";
 import { hoops } from "./sim-hoops.js";
 import { kicks } from "./sim-kicks.js";
+import { bowling } from "./sim-bowling.js";
 
-export const GAMES = { archery, darts, hoops, kicks };
+export const GAMES = { archery, darts, hoops, kicks, bowling };
 
 /* ---- what every game shares, from js/sim-shared.js ---- */
 
@@ -64,6 +65,8 @@ export function newMatch(seed, settings) {
     difficulty: cleanDifficulty(settings.difficulty),
     length: cleanLength(settings.length),
     clock: cleanClock(settings.clock),
+    // Bowling's gutter guide: the rails up in both gutters.
+    bumpers: cleanGame(settings.game) === "bowling" && settings.bumpers === true,
     // A record says which rules it was played by; a new match plays by
     // the newest.
     rules: READABLE_RULES.includes(settings.v) ? settings.v : RULES_VERSION,

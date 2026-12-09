@@ -37,6 +37,11 @@ function standIn(game, turn) {
       const press = r(200, 500);
       return [press, press + r(600, 1800), r(-80, 80), Math.max(0, Math.min(1000, power))];
     }
+    case "bowling": {
+      // From the right, a hook back into the pocket, give or take.
+      const press = r(200, 500);
+      return [press, press + r(300, 900), r(200, 280), r(-60, 10), r(600, 850), r(-700, -400)];
+    }
     case "kicks": {
       if (turn.input === "keep") return Math.random() < 0.2 ? [-1, 0, 0] : [c.kickMs + r(-300, 200), r(-3000, 3000), r(300, 2000)];
       const press = r(200, 500);
@@ -68,6 +73,7 @@ for (const game of GAME_IDS) {
     stats[key] = { matches: 0, ms: 0, botWins: 0, humanScore: 0, botPoints: 0, botHits: 0, botShots: 0 };
     for (let m = 0; m < 12; m++) {
       const settings = { game, mode: "bot", difficulty, length: "standard", clock: [0, 10, 5][m % 3] };
+      if (game === "bowling" && m % 2) settings.bumpers = true;
       const seed = newSeed();
       let live;
       try {
@@ -107,6 +113,7 @@ for (const game of GAME_IDS) {
         if (game === "darts") s.botPoints += r.value;
         if (game === "hoops" && r.made) s.botHits += 1;
         if (game === "kicks" && r.goal) s.botHits += 1;
+        if (game === "bowling") s.botPoints += r.down;
       }
       if (token.length > 1800) fail(`${key}: a ${token.length} character link is long`);
     }
@@ -116,7 +123,7 @@ for (const game of GAME_IDS) {
 console.log("game/difficulty      length  bot wins  your score  bot per shot");
 for (const [key, s] of Object.entries(stats)) {
   if (!s.matches) continue;
-  const per = key.startsWith("archery") || key.startsWith("darts") ? (s.botPoints / s.botShots).toFixed(1) : `${Math.round((100 * s.botHits) / s.botShots)}%`;
+  const per = key.startsWith("archery") || key.startsWith("darts") || key.startsWith("bowling") ? (s.botPoints / s.botShots).toFixed(1) : `${Math.round((100 * s.botHits) / s.botShots)}%`;
   console.log(`${key.padEnd(20)} ${(s.ms / s.matches / 1000).toFixed(0).padStart(5)} s  ${String(s.botWins).padStart(4)}/${s.matches}  ${String(Math.round(s.humanScore / s.matches)).padStart(9)}  ${per.padStart(10)}`);
 }
 

@@ -33,14 +33,14 @@ the browser and the server always agree on a match.
 | `physics.js` | Flight in fixed steps: gravity, drag against moving air, spin; aiming; bounces. |
 | `sim-shared.js` | The weather, the wind, the sway of a hand, the arm tiring, and the pressure on a shot. |
 | `sim.js` | A match as data: turns, the bot's turns, timing, points, and playing a record back. |
-| `sim-archery.js`, `sim-darts.js`, `sim-hoops.js`, `sim-kicks.js` | Each game's rules, sizes, bot and flight. |
+| `sim-archery.js`, `sim-darts.js`, `sim-hoops.js`, `sim-kicks.js`, `sim-bowling.js` | Each game's rules, sizes, bot and flight; bowling's ball down the lane and every pin on the deck. |
 | `record.js` | A match as it is kept, sent and shared, and the token a long replay link carries. |
 | `scene.js` | The three.js stage, its materials and outlines, the light, the wind's motes (soft round dots on High), High graphics' post-processing (MSAA, god rays, bloom, SMAA), and the 4K capture. |
 | `godrays.js` | High graphics' god rays, after stack-game's: light shafts fanning out of the open sky past the trees, clouds and goal, towards the sun, and a lens flare over them; faint at dusk, nearly gone in the rain, none indoors. |
 | `scene-props.js` | Trees, hills, clouds and the wind flags. |
 | `weather.js` | When lightning flashes and thunder rolls in a wet match, from the seed and the game clock, so a replay storms the same. |
 | `scene-weather.js` | The weather drawn: the grey sky and dark rain cloud, the drops and their splashes and ripples on the GPU, bigger splashes where things land, the wet ground and puddles, the forked lightning, and the stars on a clear night. |
-| `scene-archery.js`, `scene-darts.js`, `scene-hoops.js`, `scene-kicks.js` | Each game's world, and its aiming layer: reticles, sweeps, the power meter, the drag. |
+| `scene-archery.js`, `scene-darts.js`, `scene-hoops.js`, `scene-kicks.js`, `scene-bowling.js` | Each game's world, and its aiming layer: reticles, sweeps, the power meter, the drag. Bowling's alley is drawn for realism rather than in the toon look: a glossy lane, pins and ball built to the USBC sizes, the gutters, the gutter guide's rails, the pinsetter's sweep and table, and the ball return. |
 | `controls.js` | Each game's hands: how a press, a drag or a tap becomes a shot, and how a turn's aim looked, for the replay. |
 | `game.js` | The screens, the match loop, the scoreboard, the result, submitting, seeds, sharing and shared replays. |
 | `replay.js` | The instant replay's clock and controls. |
@@ -91,6 +91,29 @@ curls the ball that way. Against the bot you keep goal for its kicks: tap
 where to dive. Dive too early and a good bot sees it and goes the other
 way. Between two people the computer keeps goal for both.
 
+**Bowling.** Ten-pin, indoors, with no wind: 3, 5 or 10 frames each (10
+is a regulation game, 300 at most), a frame at a time. A strike is ten and
+the next two balls, a spare ten and the next one, and the last frame gives
+a strike two more balls and a spare one more. Drag sideways to pick where
+to let the ball go, then flick up the lane: the flick's speed is the
+ball's, its direction the line, and a flick that curves hooks the ball
+that way. The lane is regulation (41.5 in wide, the head pin 60 ft from the
+foul line, the pins 12 in apart), oiled for its first 40 ft, so a ball
+skids there and hooks in the dry back end. The ball's weight is the
+difficulty's: 10 lb on Easy, 13 on Medium, 16 on Hard; a heavier ball
+barely deflects off the pins and carries them better, but it sways more in
+the hand and cannot be thrown as fast. The pins are worked out one by one:
+a pin hit hard enough tips over towards where it was pushed and its top
+sweeps across the deck, which is how most of a strike's pins go down; one
+pushed less wobbles and stays up; fallen pins slide, spin, come off the
+kickbacks and drop into the pit. The pocket (a hooking ball into the 1 and
+3 pins) strikes most often, and wider with a heavier ball. A gutter guide
+can be put up for the match in the game's panel: rails come up out of both
+gutters and the ball comes off them, and every pin counts eight instead of
+ten. After every ball the pinsetter's sweep comes down, clears the fallen
+pins into the pit, and the table respots the pins left standing or sets a
+fresh rack, while the ball comes back up the return.
+
 **The computer in goal** keeps goal the way a real keeper faces a
 penalty. A kick reaches the line in 0.35 to 0.65 s, and a keeper needs
 about 0.2 s to react and 0.6 s or more to dive to a corner, so against a
@@ -122,7 +145,7 @@ rumble, half a minute after a glow on the clouds); on Hard three in five
 are, and that is a thunderstorm, heavier, with a strike every ten seconds
 or so under 6 km away, the bolt in sight and the crack close behind (the
 thunder comes about 2.9 s after the flash for every kilometre, the speed of
-sound). Darts is indoors and stays dry. A deck of dark rain cloud comes
+sound). Darts and Bowling are indoors and stay dry. A deck of dark rain cloud comes
 over and the sky greys. The rain is drawn to scale and the way stack-game
 draws it, every drop a streak worked out on the GPU: drops of about 1 mm
 falling at about 4 m/s in light rain and 2 to 3 mm at about 7 m/s in a
@@ -149,7 +172,7 @@ pressure scales points, a wet shot that goes in is worth a little more.
 The bot plays in the same rain. In the stand-in tests a wet match scores
 about 7% less in Archery, 10 to 13% less in Hoops and 2% less in Kicks.
 
-**Wind, accuracy and nerves, in every game.** Every shot has its own wind,
+**Wind, accuracy and nerves, in every game.** Every shot but a bowling ball (indoors, in still air) has its own wind,
 shown as a chip with its speed and an arrow (up is down the range), as
 motes drifting through the scene, and as flags. A shot flies with drag
 against the moving air, so the wind pushes it as much as it would push the
@@ -173,6 +196,7 @@ The score grows as the match goes on. Each shot scores its game's points:
 | Darts | what the dart scores, 50 more for the dart that finishes; nothing for a bust |
 | Hoops | 50 for two, 75 for three, 25 more for a swish |
 | Kicks | 60 a goal, 30 more in a top corner, 60 a save |
+| Bowling | 10 for every point the ball adds to the bowling score (its pins, and the bonus it pays an earlier strike or spare), 8 with the gutter guide |
 
 Each shot's points are then scaled by the round (8% more each round), the
 shot clock (Off 100%, 10 s 110%, 5 s 125%, 3 s 150%), the wind (up to 40%
@@ -262,7 +286,8 @@ Kept in this browser, after MRT Station Guesser's:
 | Short buzzes | on | Where the device can vibrate. |
 | Graphics | High | High draws through post-processing: 4x MSAA, god rays and a lens flare from the sky outdoors, a soft bloom on anything brighter than white (lightning above all), and SMAA. Low draws one pixel per CSS pixel, no shadows and no post-processing. |
 
-Each game's difficulty, length and shot clock are remembered too.
+Each game's difficulty, length and shot clock are remembered too, and
+Bowling's gutter guide.
 
 ## Leaderboards
 
@@ -290,7 +315,7 @@ anything in this directory.
 | `POST /api/game/finish` | `game_id, client_key, record` | `elapsed_ms` |
 | `POST /api/game/submit` | `game_id, client_key, name, record` | `name, score, result, elapsed_ms, rank, best_score, total, matches, total_rank` |
 | `POST /api/leaderboard/name` | `name` | `name`, cleaned, or a `400` saying why not |
-| `GET /api/leaderboard` | `?game=archery\|darts\|hoops\|kicks&board=best\|total` | `game, board, entries`, cached 30 s |
+| `GET /api/leaderboard` | `?game=archery\|darts\|hoops\|kicks\|bowling&board=best\|total` | `game, board, entries`, cached 30 s |
 | `POST /api/turn` | `{}`, from this site only | `iceServers, ttl`: Cloudflare TURN credentials for 4 hours. `403` from another site, `503` off or not configured, `502` Cloudflare failed. Never cached |
 | `POST /api/replay/create` | `game_id, client_key, name?`, or `record, name?, played_at?` | `id`, for `/r/<id>` |
 | `GET /api/replay` | `?id=` | `record, name, verified, created_at, played_at`, cached a day |

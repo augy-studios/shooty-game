@@ -69,6 +69,9 @@ export const SALT = {
   drift: 10,
   look: 11,
   weather: 12,
+  pinFall: 13,
+  pinScatter: 14,
+  pinSpin: 15,
 };
 
 // 0 to n - 1, the same for the same seed, turn and purpose.

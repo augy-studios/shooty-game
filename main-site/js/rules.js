@@ -15,7 +15,7 @@ export const RULES_VERSION = 3;
 // Every version a record may say it was played by.
 export const READABLE_RULES = [1, 2, 3];
 
-export const GAME_IDS = ["archery", "darts", "hoops", "kicks"];
+export const GAME_IDS = ["archery", "darts", "hoops", "kicks", "bowling"];
 
 // `lengths` is what Short, Standard and Long mean in each game.
 export const GAMES = {
@@ -42,6 +42,12 @@ export const GAMES = {
     lead: "Drag from the ball to where you want it and flick: a faster flick hits harder, a curved drag bends it. Then pick a side and dive.",
     lengths: { short: 3, standard: 5, long: 7 },
     lengthUnit: "kicks each",
+  },
+  bowling: {
+    label: "Bowling",
+    lead: "Drag to where you stand, then flick up the lane: a faster flick rolls it harder, and a curved one hooks it. Ten pins, strikes and spares, no wind.",
+    lengths: { short: 3, standard: 5, long: 10 },
+    lengthUnit: "frames",
   },
 };
 

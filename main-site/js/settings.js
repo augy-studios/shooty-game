@@ -19,7 +19,8 @@ const DEFAULTS = {
   heartbeat: true,
   haptics: true,
   quality: "high",
-  // Per game: { difficulty, length, clock }.
+  // Per game: { difficulty, length, clock }, and bowling's gutter guide
+  // (bumpers).
   games: {},
   // The names last used for a match on one device.
   local: ["", ""],
@@ -40,6 +41,7 @@ function load() {
   for (const game of GAME_IDS) {
     const g = saved.games?.[game] ?? {};
     out.games[game] = { difficulty: cleanDifficulty(g.difficulty), length: cleanLength(g.length), clock: cleanClock(g.clock) };
+    if (game === "bowling") out.games[game].bumpers = g.bumpers === true;
   }
   if (Array.isArray(saved.local)) out.local = [0, 1].map((i) => (typeof saved.local[i] === "string" ? saved.local[i].slice(0, 20) : ""));
   // Adding matches automatically needs a name to add them under.

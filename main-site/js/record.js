@@ -4,7 +4,7 @@
 // {
 //   v: 3,                          the rules it was played by
 //                                  (js/rules.js's RULES_VERSION)
-//   game: "archery" | "darts" | "hoops" | "kicks",
+//   game: "archery" | "darts" | "hoops" | "kicks" | "bowling",
 //   mode: "bot" | "local" | "party",
 //   seed: "BXK4-M9TR",
 //   difficulty: "easy" | "medium" | "hard",
@@ -14,6 +14,7 @@
 //                                  game's file says what one holds
 //   quit: true, end: ms,           present when it was stopped part way
 //   names: ["Ana", "Ben"],         present for a match between two people
+//   bumpers: true,                 present for bowling with the gutter guide
 // }
 //
 // The score is never part of it. Whoever reads a record works the score out
@@ -23,11 +24,12 @@
 //
 // Shared as one URL-safe token, packRecord():
 //
-//   <v>.<game><mode><difficulty><length>.<clock>.<seed>.<shots>[.q<end>][.n<names>]
+//   <v>.<game><mode><difficulty><length>.<clock>.<seed>.<shots>[.q<end>][.n<names>][.b]
 //
 // with the settings as one letter each, the shots as zigzag varints, each
 // shot led by its length, in base64url; end in base 36; names base64url
-// UTF-8. A whole match is a few hundred characters.
+// UTF-8; .b is bowling's gutter guide. A whole match is a few hundred
+// characters.
 
 import {
   RULES_VERSION, READABLE_RULES, GAME_IDS, MODES, DIFFICULTIES, LENGTHS, CLOCKS, MAX_SHOTS, MAX_GAME_MS,
@@ -38,7 +40,7 @@ export const RECORD_VERSION = RULES_VERSION;
 const READABLE = READABLE_RULES;
 
 const LETTER = {
-  game: { archery: "a", darts: "d", hoops: "h", kicks: "k" },
+  game: { archery: "a", darts: "d", hoops: "h", kicks: "k", bowling: "b" },
   mode: { bot: "b", local: "l", party: "p" },
   difficulty: { easy: "e", medium: "m", hard: "h" },
   length: { short: "s", standard: "m", long: "l" },
@@ -85,6 +87,7 @@ export function cleanRecord(value) {
     out.quit = true;
     out.end = value.end;
   }
+  if (value.game === "bowling" && value.bumpers === true) out.bumpers = true;
   if (value.mode !== "bot" && Array.isArray(value.names)) {
     const names = value.names.slice(0, 2).map(cleanName);
     if (names.length === 2 && names.every(Boolean)) out.names = names;
@@ -169,6 +172,7 @@ export function packRecord(record) {
   ];
   if (record.quit) parts.push(`q${record.end.toString(36)}`);
   if (record.names) parts.push(`n${toBase64Url(utf8(record.names.join("\n")))}`);
+  if (record.bumpers) parts.push("b");
   return parts.join(".");
 }
 
@@ -176,7 +180,7 @@ export function packRecord(record) {
 export function unpackRecord(token) {
   try {
     const parts = String(token ?? "").trim().split(".");
-    if (parts.length < 5 || parts.length > 7) return null;
+    if (parts.length < 5 || parts.length > 8) return null;
     const [v, letters, clock, seed, shots, ...extra] = parts;
     if (letters.length !== 4 || !/^\d{1,2}$/.test(clock)) return null;
     const record = {
@@ -193,6 +197,8 @@ export function unpackRecord(token) {
       if (part[0] === "q" && /^q[0-9a-z]{1,8}$/.test(part)) {
         record.quit = true;
         record.end = parseInt(part.slice(1), 36);
+      } else if (part === "b") {
+        record.bumpers = true;
       } else if (part[0] === "n") {
         record.names = fromUtf8(fromBase64Url(part.slice(1))).split("\n");
       } else return null;

@@ -21,7 +21,9 @@ import { getSettings, saveSettings, saveGameSettings, onSettings } from "./setti
 import { openLeaderboard } from "./leaderboard.js";
 import { getStoredMode } from "./theme.js";
 import { copyText, escapeHtml, hydrateIcons, store } from "./ui.js";
-import { play, twang, heartbeat, setWind, setRain, thunder, unlockAudio, buzz, setMuted } from "./audio.js";
+import { play, twang, heartbeat, setWind, setRain, setRoll, thunder, unlockAudio, buzz, setMuted } from "./audio.js";
+import { marks, BALL_R } from "./sim-bowling.js";
+import { pathAt } from "./physics.js";
 import { thunderBetween } from "./weather.js";
 
 const BEST_KEY = "uwushooty.best";
@@ -148,7 +150,17 @@ function renderSetup() {
   });
   $("lengthLabel").textContent = game === "darts" ? "Starting score" : "Match length";
   const pct = Math.round((DIFFICULTIES[g.difficulty].percent * LENGTHS[g.length].percent * CLOCKS[g.clock].percent) / 10000);
-  $("scoreNote").textContent = `Scores ${pct}% on every shot, more in stronger wind and on the shots that decide it, and a quarter more for beating the bot.`;
+  const bowl = game === "bowling";
+  $("scoreNote").textContent = bowl
+    ? `A ${BALL_LB[g.difficulty]} lb ball. Scores ${pct}% on every ball, more on the balls that decide it, and a quarter more for beating the bot.`
+    : `Scores ${pct}% on every shot, more in stronger wind and on the shots that decide it, and a quarter more for beating the bot.`;
+  show("bumperGroup", bowl);
+  if (bowl) {
+    pick("bumperPick", "bumpers", g.bumpers ? "on" : "off");
+    $("bumperNote").textContent = g.bumpers
+      ? "Rails come up out of both gutters, so the ball cannot go in. Every pin counts eight instead of ten."
+      : "Rails come up out of the gutters so the ball cannot go in, for eight a pin instead of ten.";
+  }
   seedNote();
 }
 
@@ -178,8 +190,14 @@ export function showSetup(game = S.game) {
 
 function setupSettings() {
   const g = getSettings().games[S.game];
-  return { game: S.game, difficulty: g.difficulty, length: g.length, clock: g.clock };
+  return { game: S.game, difficulty: g.difficulty, length: g.length, clock: g.clock, bumpers: S.game === "bowling" && g.bumpers === true };
 }
+
+// The settings a finished or running match was played under, to play again.
+const againSettings = (s) => ({ game: s.game, difficulty: s.difficulty, length: s.length, clock: s.clock, bumpers: s.bumpers === true });
+
+// The ball's weight on each difficulty, as js/sim-bowling.js has it.
+const BALL_LB = { easy: 10, medium: 13, hard: 16 };
 
 /* ---- starting a match ---- */
 
@@ -235,6 +253,7 @@ export async function startMatch({ mode = "bot", names = null, seed = null, sett
   S.match = newMatch(matchSeed, { ...settings, mode });
   advance(S.match);
   S.record = { v: RULES_VERSION, game: S.game, mode, seed: matchSeed, difficulty: settings.difficulty, length: settings.length, clock: settings.clock, shots: [] };
+  if (S.game === "bowling" && settings.bumpers) S.record.bumpers = true;
   if (mode !== "bot") S.record.names = [...S.names];
   S.t = 0;
   S.paused = false;
@@ -269,6 +288,7 @@ function leaveMatch() {
   show("callout", false);
   setWind(0);
   setRain(0);
+  setRoll(0);
 }
 
 /* ---- the turn showing ---- */
@@ -458,6 +478,9 @@ const possessive = (name) => (name === "You" ? "Your" : /s$/i.test(name) ? `${na
 
 function describeTurn(state, turn, t) {
   const who = nameOf(turn.player);
+  if (S.game === "bowling" && (!turn.result || t < turn.impact)) {
+    return `${who}: ${turn.label}. A ${turn.cond.lb} lb ball, heart ${turn.cond.bpm} a minute.${turn.cond.bumpers ? " Gutter guide up." : ""}`;
+  }
   if (!turn.result || t < turn.impact) {
     const wet = turn.cond.wet ? ` ${turn.cond.weather.label}, slippery.` : "";
     return `${who}: ${turn.label}. Wind ${turn.cond.wind.speed.toFixed(1)} m/s, heart ${turn.cond.bpm} a minute.${wet}`;
@@ -487,6 +510,8 @@ function calloutFor(turn) {
       return r.none ? ["Out of time", false] : r.made ? [r.swish ? "Swish" : "Good", true] : ["Miss", false];
     case "kicks":
       return [r.label, r.goal];
+    case "bowling":
+      return r.strike ? ["Strike", true] : r.spare ? ["Spare", true] : r.gutter && !r.down ? ["Gutter", false] : r.split ? ["Split", false] : [r.down ? String(r.down) : "Miss", false];
   }
   return ["", false];
 }
@@ -512,6 +537,7 @@ function soundsAt(turn, t, from) {
     } else if (S.game === "darts") play("whoosh", { volume: 0.5, rate: 1.4 });
     else if (S.game === "hoops") play("whoosh", { volume: 0.35 });
     else if (S.game === "kicks") play("kick", { volume: 0.9 });
+    else if (S.game === "bowling") play("bowlRelease", { volume: 0.55 + 0.35 * Math.min(1, (turn.cond.mass ?? 6) / 7.3) });
     if (ownsPending(turn) || S.mine[turn.player]) buzz(12);
   }
   if (turn.impact !== undefined && from < turn.impact && t >= turn.impact) {
@@ -529,13 +555,17 @@ function soundsAt(turn, t, from) {
       if (r.made) play("swish", { volume: 0.9 });
       if (r.made && r.points >= 3) play("cheer", { volume: 0.45, delay: 0.15 });
       else if (!r.made) play("aww", { volume: 0.35, delay: 0.2 });
+    } else if (S.game === "bowling") {
+      if (r.strike) play("cheer", { volume: 0.45, delay: 0.1 });
+      else if (r.spare) play("cheer", { volume: 0.3, delay: 0.1 });
+      else if (!r.down) play("aww", { volume: 0.4 });
     } else if (S.game === "kicks") {
       if (r.post) play("post", { volume: 0.9 });
       if (r.goal) play("goalCheer", { volume: 0.7 });
       else if (r.saved) play("aww", { volume: 0.5 });
       else play("aww", { volume: 0.4 });
     }
-    buzz(r.goal || r.made || r.out || r.ring >= 9 ? [20, 40, 20] : 25);
+    buzz(r.goal || r.made || r.out || r.ring >= 9 || r.strike || r.spare ? [20, 40, 20] : 25);
     const [text, good] = calloutFor(turn);
     if (text) {
       const el = $("callout");
@@ -556,10 +586,57 @@ function soundsAt(turn, t, from) {
       if (from < at && t >= at) hoopsKnock(h);
     }
   }
+  if (S.game === "bowling") bowlingSounds(turn, t, from);
   // The whistle for the bot's kick, heard while the keeper still waits too.
   if (S.game === "kicks" && turn.input === "keep" && from < turn.aimStart + 200 && t >= turn.aimStart + 200) {
     play("whistle", { volume: 0.5 });
   }
+}
+
+// Bowling's moments, as the ball and the pins reach them: the knocks on
+// the gutter guide, the drop into the gutter, the crash into the pins and
+// the clatter of them going down, the drop into the pit, and the ball
+// coming back up the return to the rack. And the rails rising out of the
+// gutters as a match with the guide up begins.
+function bowlingSounds(turn, t, from) {
+  const at = (ms) => from < ms && t >= ms;
+  if (turn.i === 0 && turn.cond.bumpers && at(turn.start + 150)) play("bowlBumpersUp", { volume: 0.7 });
+  const r = turn.result;
+  if (!r || turn.release === undefined) return;
+  const rel = turn.release;
+  let crashed = false;
+  for (const e of r.events) {
+    if (!at(rel + e.ms)) continue;
+    if (e.kind === "bumper") play("bowlBumper", { volume: Math.min(1, 0.35 + e.speed), rate: 0.95 + 0.1 * Math.random() });
+    else if (e.kind === "gutter") play("bowlGutter", { volume: 0.75 });
+    else if (e.kind === "pit") play("bowlPit", { volume: 0.6 });
+    else if (e.kind === "ball" && e.ms === r.hitAt && !crashed) {
+      crashed = true;
+      if (r.strike) play("bowlStrike", { volume: 0.95 });
+      else play("bowlPinHit", { volume: Math.min(1, 0.45 + 0.12 * e.speed + 0.04 * r.down) });
+      if (r.down >= 2 && !r.strike) play("bowlPinsFall", { volume: Math.min(0.9, 0.25 + 0.08 * r.down), delay: 0.12 });
+    } else if (e.kind === "wall") play("bowlPinHit", { volume: Math.min(0.35, 0.1 + 0.05 * e.speed), rate: 1.3 });
+  }
+  if (at(turn.impact + 1000)) play("bowlReturn", { volume: 0.5 });
+  if (at(turn.impact + 3000)) play("bowlRack", { volume: 0.6 });
+}
+
+// How loud the ball rolls, and how fast, at game time t: on the lane while
+// it travels, a little hollower in the gutter, nothing once it drops away.
+function bowlingRoll(turn, t) {
+  const r = turn?.result;
+  if (!r || turn.release === undefined || t < turn.release) return { level: 0, rate: 1 };
+  const ms = t - turn.release;
+  const end = r.pitAt >= 0 ? r.pitAt : r.endMs;
+  if (ms >= end) return { level: 0, rate: 1 };
+  const a = pathAt(r.ballPath, ms);
+  const b = pathAt(r.ballPath, ms + 50);
+  const speed = a && b ? Math.hypot(b.x - a.x, b.z - a.z) / 0.05 : 0;
+  const gutter = a && a.y < BALL_R - 0.02;
+  const fadeIn = Math.min(1, ms / 120);
+  const fadeOut = Math.min(1, (end - ms) / 200);
+  const level = Math.min(1, speed / 8) * fadeIn * fadeOut * (gutter ? 0.7 : 1);
+  return { level, rate: (gutter ? 0.85 : 1) * (0.75 + 0.35 * Math.min(1, speed / 8)) };
 }
 
 function hudText(id, text) {
@@ -593,6 +670,8 @@ function updateHud(state, frame, t) {
 
   const cond = turn?.cond;
   if (cond) {
+    // Indoors at the alley there is no wind to read.
+    $("windChip").classList.toggle("gone", S.game === "bowling");
     hudText("windText", `Wind ${cond.wind.speed.toFixed(1)} m/s`);
     $("windArrow").style.setProperty("--wind-deg", `${windDegrees(cond.wind)}deg`);
     hudText("nerveText", `${cond.bpm} bpm`);
@@ -600,7 +679,7 @@ function updateHud(state, frame, t) {
     $("nerveChip").classList.toggle("high", cond.pressure >= 0.6);
     $("windChip").classList.remove("hidden");
     $("nerveChip").classList.remove("hidden");
-    hudText("roundChip", turn.label);
+    hudText("roundChip", S.game === "bowling" ? `${turn.label}, ${cond.lb} lb` : turn.label);
     // The rain, and what it does: the surfaces are slippery.
     const w = cond.weather;
     const wet = Boolean(cond.wet);
@@ -643,6 +722,20 @@ function renderTally(state, turn, t) {
     return;
   }
   const items = [];
+  if (S.game === "bowling") {
+    // The shooter's scoresheet: each frame's marks, the latest five.
+    const board = boardAt(state, t);
+    const p = turn.player;
+    const frames = board.frames?.[p] ?? [];
+    frames.forEach((f, k) => {
+      if (!f.length) return;
+      const text = marks(f, k === board.count - 1).join(" ");
+      items.push(`<li class="p${p}">${escapeHtml(text)}</li>`);
+    });
+    const html = items.slice(-5).join("");
+    if (el.innerHTML !== html) el.innerHTML = html;
+    return;
+  }
   for (const done of state.turns) {
     if (done.impact > t) break;
     const same = S.game === "darts" ? done.round === turn.round && done.player === turn.player : S.game === "kicks" ? true : done.round === turn.round;
@@ -754,6 +847,10 @@ function frame(now) {
     }
   }
   setWind(turn ? turn.cond.windRatio : 0);
+  if (S.game === "bowling") {
+    const roll = bowlingRoll(fr.phase === "flight" || fr.phase === "settle" ? turn : null, t);
+    setRoll(replay.playing || S.screen === "playing" ? roll.level : 0, roll.rate);
+  } else setRoll(0);
   // The rain under it all, and each thunderclap as long after its flash
   // as the sound takes to cover the distance.
   const weather = state.weather;
@@ -900,8 +997,17 @@ function renderBreakdown(state, p) {
   const r = resultFor(state, p);
   if (r === "win") rows.push(["Win", "+25%"]);
   if (r === "draw") rows.push(["Draw", "+10%"]);
-  const strongest = Math.max(0, ...mineTurns.map((d) => d.cond.wind.speed));
-  rows.push(["Strongest wind", `${strongest.toFixed(1)} m/s`]);
+  if (s.game === "bowling") {
+    const board = state.turns.at(-1)?.board;
+    if (board) rows.push(["Bowling score", String(board.scores[p])]);
+    const mine = state.turns.filter((d) => d.player === p);
+    rows.push(["Strikes and spares", `${mine.filter((d) => d.result.strike).length} and ${mine.filter((d) => d.result.spare).length}`]);
+    rows.push(["Ball", `${BALL_LB[s.difficulty]} lb`]);
+    if (s.bumpers) rows.push(["Gutter guide", "Up, 8 a pin"]);
+  } else {
+    const strongest = Math.max(0, ...mineTurns.map((d) => d.cond.wind.speed));
+    rows.push(["Strongest wind", `${strongest.toFixed(1)} m/s`]);
+  }
   const fastest = Math.max(0, ...mineTurns.map((d) => d.cond.bpm));
   rows.push(["Fastest heart", `${fastest} bpm`]);
   if (state.weather?.wet) rows.push(["Weather", `${state.weather.label}, slippery`]);
@@ -1114,6 +1220,17 @@ function bindSetup() {
       renderSetup();
     });
   }
+  $("bumperPick").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-bumpers]");
+    if (!btn) return;
+    const on = btn.dataset.bumpers === "on";
+    if (on && !getSettings().games.bowling?.bumpers) {
+      unlockAudio();
+      play("bowlBumpersUp", { volume: 0.6 });
+    }
+    saveGameSettings("bowling", { bumpers: on });
+    renderSetup();
+  });
   $("seedInput").addEventListener("input", seedNote);
   $("seedInput").addEventListener("keydown", (e) => {
     if (e.key === "Enter") startFromSetup();
@@ -1162,12 +1279,12 @@ export function initGame({ onFriend }) {
     const s = S.match?.settings;
     if (!s) return;
     const seed = S.chosenSeed ? S.match.seed : null;
-    startMatch({ mode: s.mode, names: s.mode === "local" ? S.names : null, seed, settings: { game: s.game, difficulty: s.difficulty, length: s.length, clock: s.clock } });
+    startMatch({ mode: s.mode, names: s.mode === "local" ? S.names : null, seed, settings: againSettings(s) });
   });
   $("againBtn").addEventListener("click", () => {
     const st = replay.state;
     if (S.shared && st) {
-      startMatch({ mode: "bot", seed: st.seed, settings: { game: st.settings.game, difficulty: st.settings.difficulty, length: st.settings.length, clock: st.settings.clock } });
+      startMatch({ mode: "bot", seed: st.seed, settings: againSettings(st.settings) });
       return;
     }
     const s = st?.settings ?? setupSettings();
@@ -1175,7 +1292,7 @@ export function initGame({ onFriend }) {
       S.party?.again?.();
       return;
     }
-    startMatch({ mode: s.mode, names: s.mode === "local" ? S.names : null, settings: { game: s.game, difficulty: s.difficulty, length: s.length, clock: s.clock } });
+    startMatch({ mode: s.mode, names: s.mode === "local" ? S.names : null, settings: againSettings(s) });
   });
   $("playSeedBtn").addEventListener("click", () => {
     const st = replay.state;

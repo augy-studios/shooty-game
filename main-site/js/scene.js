@@ -36,6 +36,7 @@ const WORLDS = {
   darts: () => import("./scene-darts.js"),
   hoops: () => import("./scene-hoops.js"),
   kicks: () => import("./scene-kicks.js"),
+  bowling: () => import("./scene-bowling.js"),
 };
 
 let renderer = null;

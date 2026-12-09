@@ -1,6 +1,7 @@
 # uwuShooty
 
-Four games of aim against the wind: Archery, Darts, Hoops and Kicks. Every
+Five games of aim: Archery, Darts, Hoops and Kicks against the wind, and
+ten-pin Bowling indoors, with its own lights and no wind at all. Every
 shot is flown through real physics, pushed by the wind on that shot, and
 aimed by hands that sway, and sway more on the shots that decide the
 match. Outdoors it sometimes rains, and on Hard it storms: everything is
@@ -86,6 +87,7 @@ new file with the next number. Each file is safe to run again.
 | File | What it does |
 | --- | --- |
 | `001_uwushooty_schema.sql` | Matches (the start tickets), the leaderboard and its best and total views per game, the short replay links, rate limits, and the finish, submit and prune functions. |
+| `002_uwushooty_bowling.sql` | Lets matches and leaderboard rows be Bowling, the fifth game. |
 
 Every table has row level security on with no policies. Only the service
 role key, used by the Vercel functions, can read or write, and only it can
@@ -110,7 +112,7 @@ node scripts/test-turn.mjs         # /api/turn's origin check and replies, witho
 
 **If you change `js/sim.js`, any `js/sim-<game>.js`, `js/sim-shared.js`,
 `js/physics.js`, `js/fmath.js`, `js/rules.js`, `js/seed.js` or
-`js/record.js`,** matches played on the old build change with them: matches
+`js/record.js`,** (or `js/sim-bowling.js`), matches played on the old build change with them: matches
 still open in someone's tab stop verifying, since the API plays every match
 again with the code it has now, and old replay links play out differently.
 Bump `RULES_VERSION` in `js/rules.js` for any change that alters how a
@@ -159,7 +161,18 @@ whistle are short clips from [myinstants.com](https://www.myinstants.com),
 trimmed and normalised (`main-site/sounds/`). Clips ripped from games or
 films were left alone; these are general sound effects, but myinstants is
 user uploaded and gives no licence, so check them before relying on them.
-The kick is stack-game's `SoccerKick.wav`. The rain (`Rain.mp3`, looped)
+The kick is stack-game's `SoccerKick.wav`. Bowling's are myinstants clips
+too, trimmed and normalised into `main-site/sounds/bowl-*.mp3`: the ball
+rolling (`bowl-roll`, looped under the ball and following its speed), the
+ball let go onto the lane (`bowl-release`), the crash into the pins
+(`bowl-pin-hit`, and `bowl-strike` for a full rack), the pins going down
+(`bowl-pins-fall`), the gutter guide's rails coming up (`bowl-bumpers-up`)
+and the ball knocking off them (`bowl-bumper`), the ball into the gutter
+(`bowl-gutter`), into the pit (`bowl-pit`), back up the ball return
+(`bowl-return`) and into the rack (`bowl-rack`). myinstants has nothing
+named for a pinsetter, a ball return or bumper rails, so those are the
+nearest general clips (a hydraulic machine, a rolling metal ball, a
+clunk); check these as well. The rain (`Rain.mp3`, looped)
 and the thunder (`Thunder.mp3`, played quieter and through a lower
 low-pass filter the further off its strike is, as air soaks up a sound's
 high notes over distance) were added with the weather; check their source
