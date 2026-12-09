@@ -18,6 +18,19 @@
 // it aims, to the host. The match is the host's game with the host's
 // settings; the seed is new for every match.
 //
+// Anyone can also join to watch, in any game: a watcher has no seat, sends
+// nothing but its hello and its role changes, and follows the match live.
+// Up to ten people watch, on top of the players. Whoever joins while a
+// match is under way watches it, and has a seat in the next one if they
+// came to play and one is free. Between matches each person can switch
+// themselves, from watching to playing if there is a seat or back. When a
+// match ends, Play again takes everyone back to this lobby, with the seats,
+// bots and lanes as they were, and the host starts the next one.
+//
+// The host's state message carries the whole record only when it changed,
+// and otherwise about every two seconds, so ten or twenty guests do not
+// each get it twenty times a second; the clock and the hands still do.
+//
 // A seat is one player: the host first, then the guests in the order they
 // joined, then the bots. In Bowling the host spreads the seats over the
 // lanes and can move one to another lane; each person picks their own
@@ -26,12 +39,17 @@
 // back if the same browser tab comes back.
 //
 // Messages, all small and all checked on arrival:
-//   guest to host   hello { v, name, bumpers }, shot { lane, i, shot },
-//                   live { lane, i, live }, guide { on }, bye
-//   host to guest   state { v, phase, match, names, seats, settings, seed,
-//                   snap }, full, old
+//   guest to host   hello { v, name, bumpers, role }, shot { lane, i, shot },
+//                   live { lane, i, live }, guide { on }, role { role },
+//                   bye           (role is "play" or "watch"; the hello
+//                   also carries it in the link's metadata)
+//   host to guest   state { v, phase, match, names, seats, watchers,
+//                   settings, seed, snap }, notice { text },
+//                   full { text }, old
 //   a seat is { id, name, bot, level, bumpers, lane }; a guest finds its
-//   own by its id on the broker.
+//   own by its id on the broker. A watcher is { id, name, next }, next
+//   meaning it has a seat in the next match. snap.record is left out
+//   when it has not changed.
 
 import {
   Host, Guest, generateCode, normaliseCode, isValidCode, CODE_LENGTH, PROTOCOL_VERSION,
@@ -45,7 +63,7 @@ import { cleanSeating, spread, MAX_PLAYERS, MAX_LANES, LEVELS } from "./lanes.js
 import { icon } from "./icons.js";
 import { getSettings, saveSettings, saveGameSettings } from "./settings.js";
 import { copyText, escapeHtml, store } from "./ui.js";
-import { startMatch, startNetworkMatch, remoteShot, remoteLive, snapshot, applySnapshot, myLive, showSetup, currentGame, busy, toast } from "./game.js";
+import { startMatch, startNetworkMatch, remoteShot, remoteLive, snapshot, applySnapshot, myLive, showSetup, currentGame, busy, toast, closeMatch } from "./game.js";
 
 const HOST_CODE_KEY = "uwushooty.hostCode";
 const LAST_CODE_KEY = "uwushooty.lastCode";
@@ -53,7 +71,9 @@ const CLIENT_KEY = "uwushooty.client"; // sessionStorage: this tab, so a reload 
 const RELAY_KEY = "uwushooty.relayCode"; // sessionStorage: the code that last needed the relay
 const STALE_MS = 2000;
 const PREFETCH_AFTER_MS = 5000;
-const MAX_GUESTS = MAX_PLAYERS - 1;
+const MAX_WATCHERS = 10;
+const MAX_GUESTS = MAX_PLAYERS - 1 + MAX_WATCHERS;
+const FULL_RECORD_MS = 2000; // a guest gets the whole record at least this often
 // The ball's weight on each difficulty, as js/sim-bowling.js has it.
 const BALL_LB = { easy: 10, medium: 13, hard: 16 };
 
@@ -66,7 +86,7 @@ const P = {
   code: "",
   status: "idle",
   message: "",
-  people: [], // host: the guests, { client, id, name, bumpers, here }, in the order they joined
+  people: [], // host: the guests, { client, id, name, bumpers, here, role }, in the order they joined; role is play or watch
   bots: [], // host: { key, level }
   botSeq: 0,
   laneCount: 1, // host: lanes wanted, held to what the seats allow
@@ -74,6 +94,11 @@ const P = {
   laneSig: "", // host: the seats and lane count laneOf was spread for
   frozen: null, // host: the seats of the match under way
   seats: [], // guest: the host's seat list
+  watchers: [], // guest: who is watching, { id, name, next }
+  mine: "play", // guest: whether this device has a seat (play) or watches
+  want: "play", // guest: what it asked to be, used when it joins again
+  inMatch: false, // guest: the match or result screen is showing
+  sent: new Map(), // host: guest id -> { key, at } of the record last sent
   phase: "lobby", // lobby | playing | done
   match: 0, // which match this is, counting up
   joined: 0, // guest: the match this device is in
@@ -133,6 +158,13 @@ function show(id, on) {
 const bowling = () => (P.role === "host" && P.phase === "lobby" ? currentGame() : P.settings?.game) === "bowling";
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 const personBy = (key) => P.people.find((p) => p.client === key);
+const playing = () => P.people.filter((p) => p.role === "play");
+const watching = () => P.people.filter((p) => p.role === "watch");
+// Host: whether a person could take a seat in the next match.
+const seatFree = () => {
+  const taken = 1 + playing().length + P.bots.length;
+  return bowling() ? taken < MAX_PLAYERS : taken < 2;
+};
 const hostGuide = () => getSettings().games.bowling?.bumpers === true;
 
 function clientId() {
@@ -153,7 +185,7 @@ const laneTotal = (count) => (bowling() ? clamp(P.laneCount, 1, Math.min(MAX_LAN
 function liveSeats() {
   const level = hostSettings().difficulty;
   const out = [{ key: "host", id: "host", name: myName(), bot: false, level, bumpers: bowling() && hostGuide(), here: true }];
-  for (const p of P.people) out.push({ key: p.client, id: p.id ?? "", name: p.name, bot: false, level, bumpers: bowling() && p.bumpers, here: p.here });
+  for (const p of P.people.filter((x) => x.role === "play")) out.push({ key: p.client, id: p.id ?? "", name: p.name, bot: false, level, bumpers: bowling() && p.bumpers, here: p.here });
   P.bots.forEach((b, k) => out.push({ key: b.key, id: b.key, name: `Bot ${k + 1}`, bot: true, level: b.level, bumpers: false, here: true }));
   const lanes = laneTotal(out.length);
   const sig = `${lanes}:${out.map((s) => s.key).join(",")}`;
@@ -177,8 +209,23 @@ function seatsNow() {
   });
 }
 
+// Host: the people with no seat in the match as it stands, for the lobby
+// and for the guests.
+function unseated() {
+  const seated = new Set(seatsNow().map((s) => s.key));
+  return P.people.filter((p) => !seated.has(p.client));
+}
+
 // What a guest is sent, for each seat.
 const wireSeat = (s) => ({ id: s.id, name: s.name, bot: s.bot, level: s.level, bumpers: s.bumpers, lane: s.lane });
+
+// Guest: who is watching, checked.
+function cleanWatchers(list) {
+  if (!Array.isArray(list) || list.length > MAX_WATCHERS + MAX_PLAYERS) return [];
+  return list
+    .filter((w) => w && typeof w === "object")
+    .map((w) => ({ id: typeof w.id === "string" ? w.id.slice(0, 64) : "", name: cleanName(w.name, "Guest"), next: w.next === true }));
+}
 
 // Guest: the host's seats, checked.
 function cleanSeats(list) {
@@ -200,8 +247,8 @@ function cleanSeats(list) {
 
 // Host: why the match cannot start yet, or "".
 function startBlock() {
-  if (P.status !== "connected" || !P.people.some((p) => p.here)) return "Waiting for someone to join.";
-  if (!bowling() && (P.people.length !== 1 || P.bots.length)) {
+  if (P.status !== "connected" || !playing().some((p) => p.here)) return "Waiting for someone to join.";
+  if (!bowling() && (playing().length !== 1 || P.bots.length)) {
     return `${GAMES[currentGame()].label} is for two players. Switch to Bowling for a bigger party.`;
   }
   return "";
@@ -237,8 +284,10 @@ function statusText() {
     case "connected": {
       if (P.role === "host") {
         if (P.phase === "playing") return "Match under way.";
-        const n = P.people.length;
-        return startBlock() || `${n === 1 ? "1 player has" : `${n} players have`} joined. Start when you are all ready.`;
+        const n = playing().length;
+        const w = watching().length;
+        const more = w ? ` ${w === 1 ? "1 is" : `${w} are`} watching.` : "";
+        return startBlock() || `${n === 1 ? "1 player has" : `${n} players have`} joined.${more} Start when you are all ready.`;
       }
       return guestConnectedText() + (P.relayed ? " Via relay." : "");
     }
@@ -254,8 +303,9 @@ function statusText() {
 }
 
 function guestConnectedText() {
-  if (P.phase === "playing" && P.joined !== P.match) return "A match is under way. You are in the next one.";
-  return P.phase === "done" ? "Match over. Waiting for the host to start the next one." : "Connected. Waiting for the host to start.";
+  if (P.phase === "playing" && P.joined !== P.match) return "A match is under way.";
+  if (P.phase === "done") return "Match over. Waiting for the host to start the next one.";
+  return P.mine === "watch" ? "Connected. You are watching. The host starts the match." : "Connected. Waiting for the host to start.";
 }
 
 // One seat's row: who, what they bowl with, and what can be changed.
@@ -297,6 +347,13 @@ function seatRow(s, ctx) {
   return `<li class="seat${mine ? " me" : ""}${out}"><span class="seat-name">${name}</span><span class="seat-state">${state}</span>${remove}${bits.length ? `<div class="seat-opts">${bits.join("")}</div>` : ""}</li>`;
 }
 
+// Who is watching, with whether it is this device.
+function watchRows() {
+  if (P.role === "host") return unseated().map((p) => ({ name: p.name, next: p.role === "play", away: !p.here, mine: false }));
+  if (P.role === "guest") return P.watchers.map((w) => ({ name: w.name, next: w.next, away: false, mine: w.id !== "" && w.id === P.guest?.id }));
+  return [];
+}
+
 function render() {
   const inLobby = !busy();
   const hosting = P.role === "host";
@@ -314,9 +371,27 @@ function render() {
       html += `<li class="lane-group"><h3 class="lane-title">Lane ${l + 1}</h3><ul class="seat-list">${seats.filter((s) => s.lane === l).map((s) => seatRow(s, ctx)).join("")}</ul></li>`;
     }
   } else html = seats.map((s) => seatRow(s, ctx)).join("");
-  if (hosting && P.people.length === 0 && P.phase === "lobby") html += `<li class="seat out"><span class="seat-name">Waiting for a player</span></li>`;
+  if (hosting && playing().length === 0 && P.phase === "lobby") html += `<li class="seat out"><span class="seat-name">Waiting for a player</span></li>`;
   setHtml($("seatList"), html);
   show("seatList", Boolean(P.role) && Boolean(html));
+
+  const rows = watchRows();
+  setHtml(
+    $("watchList"),
+    rows
+      .map((w) => `<li class="seat${w.mine ? " me" : ""}${w.away ? " out" : ""}"><span class="seat-name">${escapeHtml(w.name)}</span><span class="seat-state">${w.mine ? "You" : w.away ? "Away" : w.next ? "Plays next" : ""}</span></li>`)
+      .join(""),
+  );
+  show("watchBox", Boolean(P.role) && rows.length > 0);
+  const guestLobby = P.role === "guest" && P.status === "connected" && P.phase === "lobby" && Boolean(P.settings);
+  show("roleBtn", guestLobby);
+  if (guestLobby) {
+    const free = P.settings.game === "bowling" ? P.seats.length < MAX_PLAYERS : P.seats.length < 2;
+    const sit = P.mine === "watch";
+    $("roleLabel").textContent = sit ? "Play next match" : "Sit out and watch";
+    $("roleBtn").disabled = sit ? !free : P.watchers.length >= MAX_WATCHERS;
+    $("roleBtn").title = sit && !free ? "There is no free seat." : "";
+  }
 
   const control = hosting && bowl && P.phase === "lobby";
   show("partyControls", control);
@@ -416,7 +491,14 @@ async function startHosting() {
   startBeat();
 }
 
-function stateMessage() {
+// What changes the record: another shot on any lane, a quit, the end, or
+// another match.
+function recordKey(snap) {
+  const r = snap.record;
+  return `${P.match}:${r.shots?.length ?? 0}:${(r.laneShots ?? []).map((l) => l.length).join(",")}:${r.quit ? 1 : 0}:${snap.over ? 1 : 0}`;
+}
+
+function stateBase() {
   const seats = seatsNow();
   return {
     type: "state",
@@ -425,15 +507,40 @@ function stateMessage() {
     match: P.match,
     names: seats.map((s) => s.name),
     seats: seats.map(wireSeat),
+    watchers: unseated().map((p) => ({ id: p.here ? p.id : "", name: p.name, next: p.role === "play" })),
     settings: P.phase === "lobby" ? partySettings() : P.settings,
     seed: P.seed,
-    snap: P.phase === "lobby" ? null : snapshot(),
     sentAt: Date.now(),
   };
 }
 
-function broadcast() {
-  if (P.role === "host" && P.host) P.host.send(stateMessage());
+// One guest's state. Its snapshot has the record only if that changed since
+// this guest last had it, or it has been a couple of seconds.
+function sendState(id, base, snap, key, now) {
+  let out = snap;
+  if (snap) {
+    const last = P.sent.get(id);
+    if (last && last.key === key && now - last.at < FULL_RECORD_MS) {
+      const { record, ...rest } = snap;
+      out = rest;
+    } else P.sent.set(id, { key, at: now });
+  }
+  P.host.send({ ...base, snap: out }, id);
+}
+
+function broadcast(only = null) {
+  if (P.role !== "host" || !P.host) return;
+  const base = stateBase();
+  const snap = P.phase === "lobby" ? null : snapshot();
+  const key = snap?.record ? recordKey(snap) : "";
+  const now = performance.now();
+  for (const id of only ? [only] : [...P.host.links.keys()]) sendState(id, base, snap, key, now);
+}
+
+// A guest that just joined or changed role: the whole record, at once.
+function sendFull(id) {
+  P.sent.delete(id);
+  broadcast(id);
 }
 
 // A guest has left or dropped. Before a match it simply goes; during one
@@ -442,6 +549,7 @@ function dropPerson(id) {
   const k = P.people.findIndex((p) => p.id === id);
   if (k < 0) return;
   const p = P.people[k];
+  P.sent.delete(id);
   if (P.phase === "playing" && P.frozen?.some((s) => s.key === p.client)) p.here = false;
   else P.people.splice(k, 1);
 }
@@ -450,6 +558,11 @@ function dropPerson(id) {
 function seatOf(from) {
   const p = P.people.find((x) => x.id === from && x.here);
   return p ? (P.frozen?.findIndex((s) => s.key === p.client) ?? -1) : -1;
+}
+
+function refuse(from, text) {
+  P.host.send({ type: "full", text }, from);
+  setTimeout(() => P.host?.dropPeer(from), 400);
 }
 
 function onHostMessage(message, from) {
@@ -463,19 +576,25 @@ function onHostMessage(message, from) {
       const client = typeof meta?.client === "string" && meta.client ? meta.client.slice(0, 32) : from;
       let p = P.people.find((x) => x.client === client);
       if (!p) {
-        if (P.phase === "lobby" && P.people.length + P.bots.length + 1 >= MAX_PLAYERS) {
-          P.host.send({ type: "full" }, from);
-          setTimeout(() => P.host?.dropPeer(from), 400);
+        let role = meta?.role === "watch" ? "watch" : "play";
+        let note = "";
+        if (role === "play" && !seatFree()) {
+          role = "watch";
+          note = "All the seats are taken, so you are watching.";
+        }
+        if (role === "watch" && watching().length >= MAX_WATCHERS) {
+          refuse(from, note ? "This party is full." : "Ten people are already watching this party.");
           return;
         }
-        p = { client, id: from, name: cleanName(meta?.name, "Guest"), bumpers: meta?.bumpers === true, here: true };
+        p = { client, id: from, name: cleanName(meta?.name, "Guest"), bumpers: meta?.bumpers === true, here: true, role };
         P.people.push(p);
+        if (note) P.host.send({ type: "notice", text: note }, from);
       }
       p.id = from;
       p.here = true;
       if (typeof message.name === "string") p.name = cleanName(message.name, p.name);
       if (typeof message.bumpers === "boolean" && P.phase === "lobby") p.bumpers = message.bumpers;
-      P.host.send(stateMessage(), from);
+      sendFull(from);
       render();
       break;
     }
@@ -494,6 +613,26 @@ function onHostMessage(message, from) {
       const lane = bowling() ? message.lane : 0;
       if (seat < 0 || lane !== P.frozen[seat].lane || !Number.isInteger(message.i)) return;
       remoteLive(lane, message.i, message.live, seat);
+      break;
+    }
+    case "role": {
+      // Between matches, a person switches themselves, never anybody else.
+      const p = P.people.find((x) => x.id === from);
+      if (!p || P.phase !== "lobby" || (message.role !== "play" && message.role !== "watch") || message.role === p.role) return;
+      if (message.role === "play" && !seatFree()) {
+        P.host.send({ type: "notice", text: "There is no free seat." }, from);
+        return;
+      }
+      if (message.role === "watch" && watching().length >= MAX_WATCHERS) {
+        P.host.send({ type: "notice", text: "Ten people are already watching." }, from);
+        return;
+      }
+      // A new seat goes last, as a new guest's does.
+      P.people.splice(P.people.indexOf(p), 1);
+      p.role = message.role;
+      P.people.push(p);
+      broadcast();
+      render();
       break;
     }
     case "guide": {
@@ -559,6 +698,21 @@ function startAsHost() {
   render();
 }
 
+// The match is over and the host is done with it: everyone is back in the
+// lobby with the seats, bots and lanes as they were, and the host starts
+// the next match from there.
+function toLobby() {
+  if (P.role !== "host") return;
+  closeMatch();
+  P.phase = "lobby";
+  P.frozen = null;
+  P.people = P.people.filter((p) => p.here);
+  P.sent.clear();
+  sheetsParty();
+  broadcast();
+  render();
+}
+
 const hostHooks = {
   role: "host",
   changed: broadcast,
@@ -567,7 +721,7 @@ const hostHooks = {
     P.phase = "done";
     broadcast();
   },
-  again: () => startAsHost(),
+  again: () => toLobby(),
   // Whether the person in a seat is still connected: the host and the bots
   // always are.
   present(seat) {
@@ -578,7 +732,7 @@ const hostHooks = {
 
 /* ---- joining ---- */
 
-async function join(input, { forceRelay = false } = {}) {
+async function join(input, { forceRelay = false, role = P.want } = {}) {
   const code = normaliseCode(input);
   if (!isValidCode(code)) {
     P.status = "error";
@@ -590,9 +744,12 @@ async function join(input, { forceRelay = false } = {}) {
   }
   P.role = "guest";
   P.code = code;
+  P.want = role === "watch" ? "watch" : "play";
+  P.mine = P.want;
   P.message = "";
   P.phase = "lobby";
   P.settings = null;
+  P.watchers = [];
   prefetch = null;
   sheetsParty();
   holdScreen();
@@ -637,7 +794,7 @@ async function attempt(mode) {
   });
   render();
   try {
-    await guest.connect(P.code, { name: myName(), client: clientId(), bumpers: hostGuide() }, { iceServers, timeoutMs: mode === "relay" ? RELAY_TIMEOUT_MS : undefined });
+    await guest.connect(P.code, { name: myName(), client: clientId(), bumpers: hostGuide(), role: P.want }, { iceServers, timeoutMs: mode === "relay" ? RELAY_TIMEOUT_MS : undefined });
     if (guest === P.guest) store.set(LAST_CODE_KEY, P.code);
   } catch {
     if (guest !== P.guest) return;
@@ -672,7 +829,7 @@ function onGuestStatus(guest, detail) {
     if (P.mode === "relay") session.set(RELAY_KEY, P.code);
     else session.remove(RELAY_KEY);
     P.lastState = performance.now();
-    guest.send({ type: "hello", v: PROTOCOL_VERSION, name: myName(), bumpers: hostGuide() });
+    guest.send({ type: "hello", v: PROTOCOL_VERSION, name: myName(), bumpers: hostGuide(), role: P.want });
     isRelayed(guest.link).then((relayed) => {
       if (guest !== P.guest || P.relayed === relayed) return;
       P.relayed = relayed;
@@ -702,8 +859,12 @@ function onGuestMessage(message) {
     P.guest = null;
     guest?.close();
     P.status = "error";
-    P.message = "This party is full.";
+    P.message = typeof message.text === "string" ? message.text.slice(0, 120) : "This party is full.";
     render();
+    return;
+  }
+  if (message.type === "notice") {
+    if (typeof message.text === "string") toast(message.text.slice(0, 120));
     return;
   }
   if (message.type === "old") {
@@ -722,13 +883,29 @@ function onGuestMessage(message) {
   P.seats = cleanSeats(message.seats) ?? [];
   P.names = P.seats.map((s) => s.name);
 
-  // A new match, with a seat in it: join it. Anyone else waits for the next.
+  P.watchers = cleanWatchers(message.watchers);
+
+  // Whether this device has a seat. One that has none watches.
   const me = P.seats.findIndex((s) => s.id !== "" && s.id === P.guest?.id);
+  const queued = P.watchers.some((w) => w.id !== "" && w.id === P.guest?.id && w.next);
+  P.mine = me >= 0 || queued ? "play" : "watch";
+  P.want = P.mine;
+
+  // A new match under way: join it, in a seat if there is one, otherwise
+  // as a watcher. One that has already ended is left alone.
   const whole = P.settings?.players ? P.settings.players.length === P.seats.length : P.seats.length === 2;
-  if (P.phase !== "lobby" && P.match !== P.joined && P.seed && P.settings && me >= 0 && whole) {
+  const open = P.phase === "playing" || (P.phase === "done" && me >= 0);
+  if (open && P.match !== P.joined && P.seed && P.settings && whole) {
     P.joined = P.match;
+    P.inMatch = true;
     startNetworkMatch({ seed: P.seed, settings: P.settings, names: P.names, me, hooks: guestHooks }).then(() => follow(message));
-  } else if (P.joined === P.match) follow(message);
+  } else if (P.joined === P.match && P.inMatch) follow(message);
+  // The host sent everyone back to the lobby.
+  if (P.phase === "lobby" && P.inMatch) {
+    P.inMatch = false;
+    closeMatch();
+    sheetsParty();
+  }
   render();
 }
 
@@ -736,8 +913,10 @@ function onGuestMessage(message) {
 function follow(message) {
   const snap = message.snap;
   if (!snap) return;
-  const record = cleanRecord(snap.record, { lanes: true });
-  if (!record) return;
+  // The record comes only when it has changed; without it only the clock
+  // and the hands are applied.
+  const record = snap.record === undefined ? undefined : cleanRecord(snap.record, { lanes: true });
+  if (record === null) return;
   const age = Math.max(0, Math.min(500, Date.now() - Number(message.sentAt || Date.now())));
   applySnapshot({ record, t: Number(snap.t) || 0, live: snap.live, i: Number(snap.i) }, Number.isFinite(age) ? age : 0);
 }
@@ -749,8 +928,12 @@ const guestHooks = {
   },
   leave: () => leave(),
   ended() {},
+  // Back to the lobby; the host starts the next match from there.
   again() {
-    toast("The host starts the next match.");
+    P.inMatch = false;
+    closeMatch();
+    sheetsParty();
+    render();
   },
 };
 
@@ -761,7 +944,7 @@ function startBeat() {
   beat = setInterval(() => {
     if (P.role === "host") broadcast();
     if (P.role === "guest") {
-      const mine = myLive();
+      const mine = P.mine === "play" ? myLive() : null;
       if (mine) P.guest?.send({ type: "live", ...mine });
       if (P.status === "connected" && performance.now() - P.lastState > STALE_MS) {
         P.status = "stale";
@@ -792,6 +975,11 @@ function leave() {
   P.message = "";
   P.phase = "lobby";
   P.joined = 0;
+  P.inMatch = false;
+  P.sent.clear();
+  P.watchers = [];
+  P.mine = "play";
+  P.want = "play";
   P.people = [];
   P.bots = [];
   P.laneCount = 1;
@@ -938,11 +1126,16 @@ export function initParty({ joinCode = null, forceRelay = false } = {}) {
   });
   $("joinForm").addEventListener("submit", (e) => {
     e.preventDefault();
-    join($("joinInput").value);
+    join($("joinInput").value, { role: "play" });
+  });
+  $("joinWatchBtn").addEventListener("click", () => join($("joinInput").value, { role: "watch" }));
+  $("roleBtn").addEventListener("click", () => {
+    if (P.role !== "guest" || P.phase !== "lobby") return;
+    P.guest?.send({ type: "role", role: P.mine === "play" ? "watch" : "play" });
   });
   $("partyStartBtn").addEventListener("click", startAsHost);
   $("newCodeBtn").addEventListener("click", newCode);
-  $("partyRetryBtn").addEventListener("click", () => join(P.code));
+  $("partyRetryBtn").addEventListener("click", () => join(P.code, { role: P.want }));
   $("partyLeaveBtn").addEventListener("click", () => {
     leave();
     showSetup(currentGame());
@@ -955,7 +1148,7 @@ export function initParty({ joinCode = null, forceRelay = false } = {}) {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
     if (P.role) holdScreen();
-    if (P.role === "guest" && P.status === "dropped") join(P.code);
+    if (P.role === "guest" && P.status === "dropped") join(P.code, { role: P.want });
   });
 
   // A join link, or the code this device used last.

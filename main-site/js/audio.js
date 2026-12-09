@@ -52,7 +52,6 @@ const FILES = {
   bowlGutter: "/sounds/bowl-gutter.mp3",
   bowlBumper: "/sounds/bowl-bumper.mp3",
   bowlBumpersUp: "/sounds/bowl-bumpers-up.mp3",
-  bowlPit: "/sounds/bowl-pit.mp3",
   bowlReturn: "/sounds/bowl-return.mp3",
   bowlRack: "/sounds/bowl-rack.mp3",
 };

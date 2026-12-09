@@ -169,8 +169,8 @@ ball let go onto the lane (`bowl-release`), the crash into the pins
 (`bowl-pin-hit`, and `bowl-strike` for a full rack), the pins going down
 (`bowl-pins-fall`), the gutter guide's rails coming up (`bowl-bumpers-up`)
 and the ball knocking off them (`bowl-bumper`), the ball into the gutter
-(`bowl-gutter`), into the pit (`bowl-pit`), back up the ball return
-(`bowl-return`) and into the rack (`bowl-rack`). myinstants has nothing
+(`bowl-gutter`), back up the ball return (`bowl-return`) and into the
+rack (`bowl-rack`). The drop into the pit is silent (it was a loud clank). myinstants has nothing
 named for a pinsetter, a ball return or bumper rails, so those are the
 nearest general clips (a hydraulic machine, a rolling metal ball, a
 clunk); check these as well. The rain (`Rain.mp3`, looped)

@@ -18,6 +18,8 @@ const DEFAULTS = {
   sound: true,
   heartbeat: true,
   haptics: true,
+  // A bowling party's other lanes, drawn live in their tiles.
+  lane_views: true,
   quality: "high",
   // Per game: { difficulty, length, clock }, and bowling's gutter guide
   // (bumpers).
@@ -30,7 +32,7 @@ const DEFAULTS = {
 };
 
 // The switches in the window, in the order they appear.
-const SWITCHES = ["auto_submit", "auto_replay", "aim_help", "sound", "heartbeat", "haptics"];
+const SWITCHES = ["auto_submit", "auto_replay", "aim_help", "sound", "heartbeat", "haptics", "lane_views"];
 
 let current = null;
 const listeners = new Set();

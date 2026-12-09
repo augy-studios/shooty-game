@@ -291,11 +291,12 @@
                 <div class="guess">
                     <input id="joinInput" class="field code-field" type="text" placeholder="Code" maxlength="9"
                         autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go">
-                    <button id="joinBtn" class="btn btn-primary" type="submit"><span data-icon="link"></span>Join</button>
+                    <button id="joinBtn" class="btn btn-primary" type="submit"><span data-icon="link"></span>Join to play</button>
+                    <button id="joinWatchBtn" class="btn btn-quiet" type="button"><span data-icon="users"></span>Join to watch</button>
                 </div>
             </form>
         </div>
-        <p class="field-note">Matches with a friend are not added to the leaderboard. In Kicks, the computer keeps goal for both of you. In Bowling, each of you picks your own gutter guide, and a party on other devices can hold up to ten players on up to ten lanes, with bots.</p>
+        <p class="field-note">Matches with a friend are not added to the leaderboard. In Kicks, the computer keeps goal for both of you. In Bowling, each of you picks your own gutter guide, and a party on other devices can hold up to ten players on up to ten lanes, with bots. Anyone else can join to watch, in any game.</p>
         <button id="friendBackBtn" class="btn btn-quiet pill" type="button"><span data-icon="back"></span>Back</button>
     </section>
 
@@ -321,12 +322,17 @@
         </div>
 
         <ul id="seatList" class="seat-list hidden" aria-label="Players"></ul>
+        <div id="watchBox" class="watch-box hidden">
+            <h3 class="lane-title">Watching</h3>
+            <ul id="watchList" class="seat-list" aria-label="Watching"></ul>
+        </div>
         <p id="partySettings" class="field-note party-settings hidden"></p>
         <p id="partyStatus" class="net-status" role="status" aria-live="polite"></p>
         <p class="field-note">Every device needs to be on the same wifi, or sharing a hotspot with the others.</p>
 
         <div class="round-actions">
             <button id="partyStartBtn" class="btn btn-primary pill hidden" type="button"><span data-icon="play"></span>Start the match</button>
+            <button id="roleBtn" class="btn btn-quiet pill hidden" type="button"><span data-icon="users"></span><span id="roleLabel">Sit out and watch</span></button>
             <button id="newCodeBtn" class="btn btn-quiet pill hidden" type="button"><span data-icon="refresh"></span>New code</button>
             <button id="partyRetryBtn" class="btn btn-primary pill hidden" type="button"><span data-icon="refresh"></span>Try again</button>
             <button id="partyLeaveBtn" class="btn btn-quiet pill" type="button"><span data-icon="close"></span><span id="partyLeaveLabel">Cancel</span></button>
@@ -474,6 +480,11 @@
             </button>
 
             <p class="modal-section-label">Graphics</p>
+            <button class="setting-toggle" type="button" role="switch" aria-checked="true" data-setting="lane_views">
+                <span>Show the other lanes live at a bowling party</span>
+                <span class="switch-state"></span><span class="switch" aria-hidden="true"></span>
+            </button>
+            <p class="mode-note">Off, their tiles still show who is bowling and the scores. On Low graphics they update less often.</p>
             <div class="mode-toggle" id="qualityPick" role="radiogroup" aria-label="Graphics quality">
                 <button class="mode-btn" type="button" role="radio" aria-checked="true" data-quality="high">High</button>
                 <button class="mode-btn" type="button" role="radio" aria-checked="false" data-quality="low">Low</button>

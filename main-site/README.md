@@ -260,6 +260,21 @@ last lane finishes, ranked by bowling score across every lane. Its replay
 plays every lane, and shares like any other. The other games stay two
 players.
 
+**Watching,** in any of the five games: up to ten people can join a
+party to watch, on top of the players. The join form has "Join to play"
+and "Join to watch"; whoever comes to play when every seat is taken, or
+while a match is under way, watches instead, and has a seat in the next
+match if one is free. Between matches each person can switch themselves,
+"Play next match" or "Sit out and watch", from the lobby. A watcher sees
+the match live with no controls, and its own neutral result. In a bowling
+party anyone can tap a name in the standings to follow that player from
+lane to lane ("Following ..." chip to stop); a watcher, or a player whose
+own lane is over, is otherwise moved by itself to the lane bowling next.
+When a match ends, Play again takes everyone back to the lobby, with the
+seats, bots and lanes kept, and the host starts the next one. The host
+sends the whole record only when it changes (and every two seconds), so a
+full party with watchers stays light.
+
 **On two devices,** per `docs/STUN-p2p-spec.md` and
 `docs/CFTURN-p2p-spec.md`. The guest tries the direct path first (STUN
 only, 15 seconds). If that cannot open, it fetches short-lived Cloudflare
@@ -302,6 +317,7 @@ Kept in this browser, after MRT Station Guesser's:
 | Hear your heartbeat on the big shots | on | |
 | Short buzzes | on | Where the device can vibrate. |
 | Graphics | High | High draws through post-processing: 4x MSAA, god rays and a lens flare from the sky outdoors, a soft bloom on anything brighter than white (lightning above all), and SMAA. Low draws one pixel per CSS pixel, no shadows and no post-processing. |
+| Live lane views | on | In a bowling party, the small views of the other lanes play live. Off, their tiles still show who is bowling and the scores. On Low graphics they are redrawn a few times a second instead of every few frames. |
 
 Each game's difficulty, length and shot clock are remembered too, and
 your own gutter guide at Bowling (and each name's, on one device).

@@ -797,6 +797,9 @@ body {
   padding-left: 4px;
 }
 .seat-list .seat-list { margin-bottom: 4px; }
+.watch-box { width: 100%; display: flex; flex-direction: column; gap: 4px; }
+#joinForm .guess { flex-wrap: wrap; }
+#joinForm .guess .field { flex: 1 1 8em; }
 .seat { flex-wrap: wrap; row-gap: 6px; padding: 8px 10px; }
 .seat-opts {
   flex-basis: 100%;
@@ -1395,16 +1398,24 @@ body {
   font-size: 0.8rem;
   color: var(--ink);
 }
-.lb-standings li {
+.lb-standings .st-btn {
+  pointer-events: auto;
+  width: 100%;
   display: grid;
   grid-template-columns: 1.6em minmax(0, 1fr) 2.2em 3em;
   gap: 6px;
   padding: 0 6px;
   border-radius: 6px;
+  font-size: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
   font-variant-numeric: tabular-nums;
 }
-.lb-standings li.here { background: var(--surface); }
-.lb-standings li.me { color: var(--brand-ink); }
+.lb-standings .st-btn.here { background: var(--surface); }
+.lb-standings .st-btn.me { color: var(--brand-ink); }
+.lb-standings .st-btn.following,
+.st-row.following { box-shadow: inset 0 0 0 2px var(--brand-ink); }
 .st-nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 .st-ln { color: var(--muted-strong); }
 .st-sc { text-align: right; }
@@ -1513,6 +1524,9 @@ body {
 .st-row .st-who { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-head { color: var(--muted-strong); font-size: 0.75rem; }
 .st-row.me { background: var(--brand-fill); color: var(--on-brand); }
+.st-row.st-follow { cursor: pointer; }
+/* With the live lane pictures off, a tile is only its labels. */
+.mini-strip.no-views .mini-canvas { display: none; }
 
 @media (max-width: 720px) {
   .lane-board { min-width: 0; max-width: calc(100vw - var(--edge-left) - var(--tray-room)); }

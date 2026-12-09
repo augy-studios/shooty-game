@@ -18,7 +18,9 @@ export const CODE_LENGTH = 6;
 // A guest on an older build is told to reload, so both ends of a match
 // play by the same rules and physics. Version 2 is the bowling party: a
 // seat list, shots and aims that name their lane, and the gutter guide.
-export const PROTOCOL_VERSION = 2;
+// Version 3 adds watchers, who have no seat, and a host record that is
+// left out of most of its state messages.
+export const PROTOCOL_VERSION = 3;
 const CONNECT_TIMEOUT_MS = 15000;
 export const RELAY_TIMEOUT_MS = 20000; // allocating a relay adds a little time
 

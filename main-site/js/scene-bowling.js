@@ -95,10 +95,11 @@ const RACK_REST = [-3.93, -3.71, -3.49];
 const CAM_STEP = 1000 / 60;
 // Easing the camera from one lane to the next, ms.
 const VIEW_MS = 400;
-// The mini views of the other lanes: how often each is redrawn at the
-// least, how many go in one frame, and how much bigger than its tile it is
-// drawn (and shrunk back, which smooths it).
-const MINI_EVERY = { high: 70, low: 130 };
+// The mini views of the other lanes: how often each may be redrawn, ms (on
+// Low a few times a second, plenty to follow a ball and easy on the
+// device), how many go in one frame, and how much bigger than its tile it
+// is drawn (and shrunk back, which smooths it).
+const MINI_EVERY = { high: 70, low: 350 };
 const MINI_PER_FRAME = { high: 2, low: 1 };
 const MINI_SCALE = { high: 1.5, low: 1 };
 // What a mini's camera keeps in view: half a height and half a width, metres.

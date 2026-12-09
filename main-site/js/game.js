@@ -77,7 +77,17 @@ const S = {
   matchSettings: null,
   snapped: -1,
   standingsOpen: null,
+  // A watcher has no seat: a party match joined only to look on.
+  watcher: false,
+  // The seat whose lane the big view follows (-1: nobody), and the turn of
+  // this device's own that has the view held on its lane until its ball is
+  // done, so the follow can resume after it.
+  follow: -1,
+  holdTurn: -1,
 };
+
+// Whether the other lanes show their live picture (the lane_views setting).
+let laneViewsOn = getSettings().lane_views !== false;
 
 const replay = createReplay({
   describe: {
@@ -233,6 +243,7 @@ async function askForTicket(settings) {
 }
 
 export async function startMatch({ mode = "bot", names = null, seed = null, settings = setupSettings(), party = null, mine = null, me = 0 } = {}) {
+  const watcher = mode === "party" && me < 0;
   if (S.starting) return;
   S.starting = true;
   unlockAudio();
@@ -272,15 +283,20 @@ export async function startMatch({ mode = "bot", names = null, seed = null, sett
   const matchSeed = chosen ?? newSeed();
 
   S.party = party;
-  S.mine = mine ?? (mode === "local" ? [true, true] : [true, false]);
+  S.watcher = watcher;
+  S.follow = -1;
+  S.holdTurn = -1;
+  S.mine = watcher ? [false, false] : mine ?? (mode === "local" ? [true, true] : [true, false]);
   if (seating) {
     S.local = mode === "local";
     S.names = Array.from({ length: seating.length }, (_, k) => names?.[k] ?? `Player ${k + 1}`);
     S.me = S.local ? 0 : me;
-    const place = placeOf(seating, settings.lanes, S.me) ?? { lane: 0, k: 0 };
+    // A watcher has no lane: the view starts on lane 0 and the auto director
+    // takes it from there.
+    const place = watcher ? { lane: -1, k: -1 } : placeOf(seating, settings.lanes, S.me) ?? { lane: 0, k: 0 };
     S.myLane = place.lane;
     S.myK = place.k;
-    S.view = S.myLane;
+    S.view = Math.max(0, S.myLane);
     S.matchSettings = { game: S.game, difficulty: settings.difficulty, length: settings.length, clock: settings.clock, players: seating, lanes: settings.lanes };
     S.lanes = newLanes(matchSeed, { ...S.matchSettings, mode });
     S.match = S.lanes[S.view].state;
@@ -332,19 +348,46 @@ export async function startMatch({ mode = "bot", names = null, seed = null, sett
 // For bowling, `settings` carries the players and lanes and `me` is this
 // device's seat among them.
 export function startNetworkMatch({ seed, settings, names, me, hooks }) {
+  // `me` -1 is a watcher: no seat, no input, nothing sent.
   if (hasLanes(settings)) return startMatch({ mode: "party", seed, settings, names, party: hooks, me });
-  return startMatch({ mode: "party", seed, settings, names, party: hooks, mine: [me === 0, me === 1] });
+  return startMatch({ mode: "party", seed, settings, names, party: hooks, mine: [me === 0, me === 1], me });
 }
 
 function leaveMatch() {
   const going = S.lanes ? !lanesOver(S.lanes) : S.match && !S.match.over;
   if (S.screen === "playing" && S.match && going && S.party) S.party.leave?.();
   S.lanes = null;
+  S.follow = -1;
+  S.holdTurn = -1;
   buildTiles(0);
   S.match = S.screen === "playing" ? null : S.match;
   S.paused = false;
   show("pauseVeil", false);
   show("callout", false);
+  setWind(0);
+  setRain(0);
+  setRoll(0);
+}
+
+// Leaves the match or its result without telling the party: the party stays
+// connected and js/party.js shows its lobby again.
+export function closeMatch() {
+  S.controls?.cancel();
+  replay.clear();
+  S.screen = "lobby";
+  S.lanes = null;
+  S.match = null;
+  S.record = null;
+  S.shared = null;
+  S.party = null;
+  S.watcher = false;
+  S.follow = -1;
+  S.holdTurn = -1;
+  S.paused = false;
+  S.sentShot = undefined;
+  buildTiles(0);
+  sheets(null);
+  for (const id of ["hud", "playControls", "tapHint", "callout", "pauseVeil"]) show(id, false);
   setWind(0);
   setRain(0);
   setRoll(0);
@@ -484,19 +527,23 @@ export function snapshot() {
   return { record: S.record, t: Math.round(S.t), live, i: turn?.i ?? -1, over: Boolean(S.match?.over) };
 }
 
-// What a guest does with it.
+// What a guest does with it. The record is left out of most snapshots (js/
+// party.js sends it when it changes, and now and then): without it the
+// match as it stands is kept and only the clock and the live aims apply.
 export function applySnapshot(snap, ageMs = 0) {
-  if (!S.match || !snap?.record) return;
+  if (!S.match || !snap) return;
+  const rec = snap.record ?? null;
   if (S.lanes) {
-    const rec = snap.record;
-    if (!Array.isArray(rec.laneShots) || rec.laneShots.length !== S.lanes.length) return;
-    if (rec.laneShots.some((list, l) => list.length !== S.record.laneShots[l].length)) {
-      const run = runLanes(rec, { partial: true });
-      if (run.error) return;
-      S.lanes = run.lanes;
-      S.record = rec;
-      S.match = S.lanes[S.view].state;
-      if (S.sentShot !== undefined && myState()?.turns[S.sentShot]) S.sentShot = undefined;
+    if (rec) {
+      if (!Array.isArray(rec.laneShots) || rec.laneShots.length !== S.lanes.length) return;
+      if (rec.laneShots.some((list, l) => list.length !== S.record.laneShots[l].length) || Boolean(rec.quit) !== Boolean(S.record.quit)) {
+        const run = runLanes(rec, { partial: true });
+        if (run.error) return;
+        S.lanes = run.lanes;
+        S.record = rec;
+        S.match = S.lanes[S.view].state;
+        if (S.sentShot !== undefined && myState()?.turns[S.sentShot]) S.sentShot = undefined;
+      }
     }
     const target = snap.t + ageMs;
     const gap = target - S.t;
@@ -510,11 +557,11 @@ export function applySnapshot(snap, ageMs = 0) {
     }
     return;
   }
-  if (snap.record.shots.length !== S.record.shots.length) {
-    const run = runRecord(snap.record, { partial: true });
+  if (rec && (rec.shots.length !== S.record.shots.length || Boolean(rec.quit) !== Boolean(S.record.quit))) {
+    const run = runRecord(rec, { partial: true });
     if (run.error) return;
     S.match = run.state;
-    S.record = snap.record;
+    S.record = rec;
     if (S.sentShot !== undefined && S.match.turns[S.sentShot]) S.sentShot = undefined;
   }
   // Follow the host's clock, smoothing small differences away.
@@ -757,7 +804,6 @@ function bowlingSounds(turn, t, from, state) {
     if (!at(rel + e.ms)) continue;
     if (e.kind === "bumper") play("bowlBumper", { volume: Math.min(1, 0.35 + e.speed), rate: 0.95 + 0.1 * Math.random() });
     else if (e.kind === "gutter") play("bowlGutter", { volume: 0.75 });
-    else if (e.kind === "pit") play("bowlPit", { volume: 0.6 });
     else if (e.kind === "ball" && e.ms === r.hitAt && !crashed) {
       crashed = true;
       if (r.strike) play("bowlStrike", { volume: 0.95 });
@@ -858,8 +904,15 @@ function updateHud(state, frame, t) {
     }
   }
   hudText("turnBanner", banner);
-  const away = party && S.myLane >= 0 && S.view !== S.myLane && S.screen !== "shared";
-  $("backLaneChip").classList.toggle("hidden", !away);
+  // The chip over the view: who it follows (tap to stop), or the way back to
+  // this device's own lane while its game is still on.
+  const mineState = myState();
+  const away = party && S.myLane >= 0 && S.view !== S.myLane && S.screen !== "shared" && !(mineState?.over && t >= mineState.over.at);
+  const following = party && S.follow >= 0;
+  const chipText = following ? `Following ${nameOf(S.follow)} \u00d7` : away ? "Back to your lane" : "";
+  hudText("backLaneChip", chipText);
+  $("backLaneChip").classList.toggle("hidden", !chipText);
+  $("backLaneChip").setAttribute("aria-label", following ? `Stop following ${nameOf(S.follow)}` : "Back to your lane");
 
   const cond = turn?.cond;
   if (cond) {
@@ -933,7 +986,7 @@ function laneBoard(state, frame, t) {
   $("lbStandings").classList.toggle("hidden", !open);
   if (!open) return;
   const rows = standings(S.lanes, t)
-    .map((r) => `<li class="${own(r.player) ? "me" : ""}${r.lane === S.view ? " here" : ""}"><span class="st-rk">${r.rank}</span><span class="st-nm">${escapeHtml(nameOf(r.player))}</span><span class="st-ln">L${r.lane + 1}</span><span class="st-sc">${r.score}</span></li>`)
+    .map((r) => `<li><button type="button" class="st-btn${own(r.player) ? " me" : ""}${r.lane === S.view ? " here" : ""}${r.player === S.follow ? " following" : ""}" data-seat="${r.player}" aria-pressed="${r.player === S.follow}" title="Follow ${escapeHtml(nameOf(r.player))}"><span class="st-rk">${r.rank}</span><span class="st-nm">${escapeHtml(nameOf(r.player))}</span><span class="st-ln">L${r.lane + 1}</span><span class="st-sc">${r.score}</span></button></li>`)
     .join("");
   const table = $("lbStandings");
   if (table.dataset.html !== rows) {
@@ -1075,6 +1128,7 @@ function updateTiles(t) {
   showStrip(on);
   if (!on) return;
   placeStrip();
+  $("miniStrip").classList.toggle("no-views", !laneViewsOn);
   for (const tile of tiles.list) {
     const here = tile.lane === S.view;
     tile.el.classList.toggle("hidden", here);
@@ -1122,9 +1176,11 @@ function frame(now) {
     if (S.lanes) {
       snapToMyTurn();
       driveLanes();
+      steerView(S.t);
     } else driveLive(state);
     state = S.match;
   } else if ((S.screen === "result" || S.screen === "shared") && replay.state) {
+    if (S.lanes) steerView(replay.t);
     state = S.lanes ? S.lanes[S.view].state : replay.state;
     const wasPlaying = replay.playing;
     const tick = replay.tick(dt);
@@ -1249,7 +1305,7 @@ function addLanesInfo(info, fr, aim, t) {
   info.laneCount = S.lanes.length;
   info.view = S.view;
   info.mine = S.myLane;
-  info.minis = tiles.list.filter((tile) => tile.lane !== S.view).map((tile) => ({ lane: tile.lane, canvas: tile.canvas }));
+  info.minis = laneViewsOn ? tiles.list.filter((tile) => tile.lane !== S.view).map((tile) => ({ lane: tile.lane, canvas: tile.canvas })) : [];
 }
 
 // A bowling party's live play: this device's own turn and its shot clock,
@@ -1292,7 +1348,66 @@ function snapToMyTurn() {
   const turn = myState()?.next;
   if (!turn?.input || !ownsPending(turn) || S.t < turn.start || S.snapped === turn.i) return;
   S.snapped = turn.i;
+  S.holdTurn = turn.i;
   if (S.view !== S.myLane) setView(S.myLane);
+}
+
+// The lane a seat bowls on, or -1.
+const laneOfSeat = (seat) => S.lanes?.findIndex((lane) => lane.seats.includes(seat)) ?? -1;
+
+// Whether this device's own turn still has the view: from when it began
+// until its ball has been seen to the end.
+function holdingMine(t) {
+  if (S.holdTurn < 0 || S.screen !== "playing") return false;
+  const done = myState()?.turns[S.holdTurn];
+  if (!done || t < done.impact + 1500) return true;
+  S.holdTurn = -1;
+  return false;
+}
+
+// How long until the next ball on a lane is let go, game ms.
+function nextBallMs(st, t) {
+  const f = frameOf(st, t);
+  if (f.turn && (f.phase === "aim" || f.phase === "intro")) return f.turn.release !== undefined ? Math.max(0, f.turn.release - t) : 0;
+  const later = st.turns.find((d) => d.start > t);
+  if (later) return later.start - t;
+  return st.next ? Math.max(0, st.next.start - t) : Infinity;
+}
+
+// Where the big view is while it is not this device's own turn: on the
+// player being followed, or, for a watcher or a player whose lane is over,
+// moved by the auto director to a lane still playing. The director acts
+// only once the lane showing is over (so never in a ball's flight), and
+// takes the lane whose next ball comes soonest.
+function steerView(t) {
+  if (!S.lanes || holdingMine(t)) return;
+  if (S.follow >= 0) {
+    const l = laneOfSeat(S.follow);
+    if (l >= 0 && l !== S.view) setView(l);
+    return;
+  }
+  if (S.screen !== "playing" || S.lanes.length < 2) return;
+  const mine = myState();
+  if (mine && !(mine.over && t >= mine.over.at)) return;
+  const cur = S.lanes[S.view].state;
+  if (!(cur.over && t >= cur.over.at) || frameOf(cur, t).phase === "flight") return;
+  let best = -1;
+  let soonest = Infinity;
+  S.lanes.forEach((lane, l) => {
+    if (l === S.view || (lane.state.over && t >= lane.state.over.at)) return;
+    const ms = nextBallMs(lane.state, t);
+    if (best < 0 || ms < soonest) {
+      best = l;
+      soonest = ms;
+    }
+  });
+  if (best >= 0) setView(best);
+}
+
+// Follows a seat's lane, or stops if it is the one followed.
+function followSeat(seat) {
+  S.follow = S.follow === seat ? -1 : seat;
+  document.querySelectorAll("#resultStandings [data-seat]").forEach((el) => el.classList.toggle("following", Number(el.dataset.seat) === S.follow));
 }
 
 // The person's turn: the shot clock, the keeper's deadline, and the
@@ -1351,6 +1466,7 @@ function endMatch() {
   show("playControls", false);
   show("tapHint", false);
   S.controls?.cancel();
+  S.holdTurn = -1;
   if (S.ticket) S.finishing = api.finish(S.ticket.id, S.record).catch(() => null);
   S.party?.ended?.();
   S.playedAt = Date.now();
@@ -1386,7 +1502,7 @@ function showLanesResult({ shared = null } = {}) {
   const rows = table.map((row) => {
     const turns = S.lanes[row.lane].state.turns.filter((d) => d.player === row.k);
     const own = shared ? false : S.local ? true : row.player === S.me;
-    return `<div class="st-row${own ? " me" : ""}" role="row"><span role="cell">${row.rank}</span><span class="st-who" role="cell">${escapeHtml(nameOf(row.player))}</span><span role="cell">${row.lane + 1}</span><span role="cell">${row.score}</span><span role="cell">${turns.filter((d) => d.result.strike).length} and ${turns.filter((d) => d.result.spare).length}</span></div>`;
+    return `<div class="st-row st-follow${own ? " me" : ""}${row.player === S.follow ? " following" : ""}" role="row" tabindex="0" data-seat="${row.player}" title="Follow ${escapeHtml(nameOf(row.player))}"><span role="cell">${row.rank}</span><span class="st-who" role="cell">${escapeHtml(nameOf(row.player))}</span><span role="cell">${row.lane + 1}</span><span role="cell">${row.score}</span><span role="cell">${turns.filter((d) => d.result.strike).length} and ${turns.filter((d) => d.result.spare).length}</span></div>`;
   });
   $("resultStandings").innerHTML = head + rows.join("");
   show("resultStandings", true);
@@ -1411,7 +1527,8 @@ function showLanesResult({ shared = null } = {}) {
   renderScoring(shared);
 
   // The replay shows every lane, starting on this device's own.
-  setView(S.myLane >= 0 ? S.myLane : 0);
+  const first = S.follow >= 0 ? laneOfSeat(S.follow) : S.myLane >= 0 ? S.myLane : S.watcher ? S.view : 0;
+  setView(first >= 0 ? first : 0);
   replay.load(S.lanes[0].state, S.lanes);
   replay.setView(S.view);
   setFolded(false);
@@ -1446,8 +1563,8 @@ function showResult(state, { live = false, shared = null } = {}) {
   sheets("result");
   show("hud", true);
   show("resultStandings", false);
-  show("resultScoreLine", true);
-  show("breakdown", true);
+  show("resultScoreLine", !S.watcher);
+  show("breakdown", !S.watcher);
   const r = resultFor(state, 0);
   const versus = state.settings.mode === "bot";
   const me = S.mine[1] && !S.mine[0] ? 1 : 0;
@@ -1455,16 +1572,16 @@ function showResult(state, { live = false, shared = null } = {}) {
   let title;
   if (shared) title = "Replay";
   else if (state.over.by === "quit") title = "Stopped";
-  else if (state.settings.mode === "local") title = r === "draw" ? "A draw" : `${nameOf(state.over.winner)} wins`;
+  else if (state.settings.mode === "local" || S.watcher) title = r === "draw" ? "A draw" : `${nameOf(state.over.winner)} wins`;
   else title = mine === "win" ? "You win" : mine === "draw" ? "A draw" : versus ? "The bot wins" : `${nameOf(1 - me)} wins`;
   $("resultTitle").textContent = title;
   $("resultReason").textContent = endLine(state);
 
   const score = scoreOf(state, me);
   $("resultScore").textContent = `${fmt(score)} points`;
-  const best = live && versus && state.over.by === "done" && saveBest(S.game, score);
+  const best = live && versus && !S.watcher && state.over.by === "done" && saveBest(S.game, score);
   show("newBest", Boolean(best));
-  renderBreakdown(state, me);
+  if (!S.watcher) renderBreakdown(state, me);
   $("seedCode").textContent = state.seed;
   $("copySeedLabel").textContent = "Copy";
   $("againLabel").textContent = shared ? "Play this game" : "Play again";
@@ -1615,6 +1732,8 @@ export async function openShared({ record, state, lanes = null, name = null, ver
   }
   S.world = world;
   S.controls = createControls(S.game, world);
+  S.party = null;
+  S.watcher = false;
   S.record = record;
   S.ticket = null;
   S.mine = [true, false];
@@ -1696,7 +1815,7 @@ function shotInfo() {
     const top = standings(S.lanes).filter((row) => row.rank === 1);
     const quit = lanesOver(S.lanes)?.by === "quit";
     return {
-      name: (shared ? S.shared?.name : S.me >= 0 ? nameOf(S.me) : nameOf(0)) || "",
+      name: (shared ? S.shared?.name : S.watcher ? "" : S.me >= 0 ? nameOf(S.me) : nameOf(0)) || "",
       title: quit ? "Stopped part way" : top.length > 1 ? `A tie for first at ${top[0].score}` : `${nameOf(top[0].player)} won with ${top[0].score}`,
       score: null,
       game: GAMES[s.game].label,
@@ -1714,9 +1833,9 @@ function shotInfo() {
   const other = s.mode === "bot" ? "the bot" : nameOf(1 - me);
   let title;
   if (st.over?.by === "quit") title = `Stopped at ${scores}`;
-  else if (s.mode === "local") title = r === "draw" ? `A draw, ${scores}` : `${nameOf(st.over.winner)} won, ${scores}`;
+  else if (s.mode === "local" || S.watcher) title = r === "draw" ? `A draw, ${scores}` : `${nameOf(st.over.winner)} won, ${scores}`;
   else title = `${r === "win" ? "Won" : r === "draw" ? "Drew" : "Lost"} ${scores} against ${other}`;
-  const name = shared ? S.shared?.name ?? (s.mode === "bot" ? "" : nameOf(0)) : s.mode === "bot" ? getSettings().name ?? "" : nameOf(me);
+  const name = shared ? S.shared?.name ?? (s.mode === "bot" ? "" : nameOf(0)) : s.mode === "bot" ? getSettings().name ?? "" : S.watcher ? "" : nameOf(me);
   return {
     name: name || "",
     title,
@@ -1788,6 +1907,8 @@ export function initGame({ onFriend }) {
     setQuality(s.quality);
     setMuted(!s.sound);
     syncSound();
+    laneViewsOn = s.lane_views !== false;
+    $("miniStrip").classList.toggle("no-views", !laneViewsOn);
   });
   sizeInk();
   window.addEventListener("resize", sizeInk);
@@ -1808,9 +1929,31 @@ export function initGame({ onFriend }) {
   $("pauseVeil").addEventListener("click", () => setPaused(false));
   $("miniStrip").addEventListener("click", (e) => {
     const tile = e.target.closest("[data-lane]");
-    if (tile) setView(Number(tile.dataset.lane));
+    if (tile) {
+      // Looking at a lane by hand ends any following.
+      S.follow = -1;
+      setView(Number(tile.dataset.lane));
+    }
   });
-  $("backLaneChip").addEventListener("click", () => setView(S.myLane));
+  $("backLaneChip").addEventListener("click", () => {
+    if (S.follow >= 0) followSeat(S.follow);
+    else setView(S.myLane);
+  });
+  $("lbStandings").addEventListener("click", (e) => {
+    const row = e.target.closest("[data-seat]");
+    if (row) followSeat(Number(row.dataset.seat));
+  });
+  $("resultStandings").addEventListener("click", (e) => {
+    const row = e.target.closest("[data-seat]");
+    if (row) followSeat(Number(row.dataset.seat));
+  });
+  $("resultStandings").addEventListener("keydown", (e) => {
+    const row = e.target.closest("[data-seat]");
+    if (row && (e.key === "Enter" || e.key === " ")) {
+      e.preventDefault();
+      followSeat(Number(row.dataset.seat));
+    }
+  });
   $("lbToggle").addEventListener("click", () => {
     S.standingsOpen = !(S.standingsOpen ?? window.innerWidth >= 900);
   });
@@ -1839,11 +1982,12 @@ export function initGame({ onFriend }) {
       startMatch({ mode: "bot", seed: st.seed, settings: againSettings(st.settings) });
       return;
     }
-    const s = st?.settings ?? setupSettings();
-    if (s.mode === "party") {
-      S.party?.again?.();
+    // In a party, anyone's "Play again" goes back to the party lobby.
+    if (S.party) {
+      S.party.again?.();
       return;
     }
+    const s = st?.settings ?? setupSettings();
     // Two people on one device play again with the same guides.
     if (S.lanes && S.matchSettings) {
       startMatch({ mode: "local", names: S.names, settings: S.matchSettings });
@@ -1933,7 +2077,25 @@ if (new URLSearchParams(location.search).get("dev") === "lanes") {
       const over = lanesOver(S.lanes);
       if (over) S.t = Math.max(S.t, over.at + 250);
     },
+    // Looks on: person 0 never bowls (nobody plays for them here), so the
+    // match is only fed by bowlAll(), which plays every lane's waiting
+    // balls.
+    watch(count = 6, lanes = 3, { length = "short" } = {}) {
+      const levels = ["easy", "medium", "hard"];
+      const where = spreadLanes(count, lanes);
+      const players = Array.from({ length: count }, (_, k) => ({ bot: k > 0, level: levels[k % 3], bumpers: false, lane: where[k] }));
+      const names = players.map((p, k) => (k === 0 ? "Ana" : `Bot ${k}`));
+      const party = { role: "host", changed() {}, leave() {}, ended() {}, again() {}, present: () => true };
+      return startMatch({ mode: "party", names, party, me: -1, settings: { game: "bowling", difficulty: "medium", length, clock: 0, players, lanes } });
+    },
+    bowlAll() {
+      S.lanes.forEach((lane, l) => {
+        const turn = lane.state.next;
+        if (turn?.input && feedLane(S.lanes, l, [...SHOT]).error === undefined) S.record.laneShots[l].push([...SHOT]);
+      });
+    },
     view: setView,
+    follow: (seat) => (S.follow = seat),
     state: S,
   };
 }
