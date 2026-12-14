@@ -22,7 +22,7 @@ export const CODE_LENGTH = 6;
 // left out of most of its state messages. Version 4 adds the race id of a
 // ranked online match to the host's state, and the match's seed is then the
 // one the server dealt.
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 const CONNECT_TIMEOUT_MS = 15000;
 export const RELAY_TIMEOUT_MS = 20000; // allocating a relay adds a little time
 
@@ -343,7 +343,11 @@ export class Guest extends Connection {
 
   // `iceServers` left out means STUN only; the relay attempt passes
   // getRelayIceServers()'s list and RELAY_TIMEOUT_MS.
-  async connect(code, metadata, { iceServers, timeoutMs = CONNECT_TIMEOUT_MS } = {}) {
+  // `hello` is sent over the data channel once the link opens, with the
+  // version. Anything private belongs there, not in `metadata`, which goes
+  // through the signalling server.
+  async connect(code, metadata, { iceServers, timeoutMs = CONNECT_TIMEOUT_MS, hello = {} } = {}) {
+    this.helloFields = hello;
     const Peer = await loadPeerJs();
     this.setStatus("connecting");
 
@@ -373,7 +377,7 @@ export class Guest extends Connection {
     if (link !== this.link) return;
     clearTimeout(this.timer);
     this.setStatus("connected");
-    this.send({ type: "hello", v: PROTOCOL_VERSION });
+    this.send({ ...this.helloFields, type: "hello", v: PROTOCOL_VERSION });
   }
 
   onLinkClosed(link, everOpened) {

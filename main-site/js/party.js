@@ -39,7 +39,7 @@
 // back if the same browser tab comes back.
 //
 // Messages, all small and all checked on arrival:
-//   guest to host   hello { v, name, bumpers, role }, shot { lane, i, shot },
+//   guest to host   hello { v, name, bumpers, role, pid }, shot { lane, i, shot },
 //                   live { lane, i, live }, guide { on }, role { role },
 //                   bye           (role is "play" or "watch"; the hello
 //                   also carries it in the link's metadata)
@@ -68,7 +68,8 @@ import { GAMES, GAME_IDS, DIFFICULTIES, cleanGame, cleanDifficulty, cleanLength,
 import { cleanRecord } from "./record.js";
 import { cleanSeating, spread, MAX_PLAYERS, MAX_LANES, LEVELS } from "./lanes.js";
 import { icon } from "./icons.js";
-import { createChatPanel, makeChatRelay, makeBanList, chatEnabled } from "./chat.js";
+import { createChatPanel, makeChatRelay, makeBanList, loadBannedPids, saveBannedPids, chatEnabled } from "./chat.js";
+import { getPlayerId, validPlayerId } from "./player-id.js";
 import { MatchSearch, formatWait, MATCH_UNAVAILABLE, parseResume, serialiseResume } from "./matchmaking.js";
 import { api, clientKey as apiClientKey } from "./api.js";
 import { getSettings, saveSettings, saveGameSettings } from "./settings.js";
@@ -458,9 +459,44 @@ function syncChat() {
   else if (chatLive && (!P.role || (P.role === "host" && P.status !== "connected") || (P.role === "guest" && ["error", "unreachable", "idle"].includes(P.status)))) {
     chatLive = false;
     chat.clear();
-    if (!P.role || P.role === "host") banned.clear();
+    if (!P.role) resetBans();
   }
   chat.sync(connected);
+}
+
+// Host: removed players' hidden ids outlive a reload that hosts the same code.
+const BAN_PREFIX = "uwushooty";
+function persistBans() {
+  try {
+    saveBannedPids(sessionStorage, BAN_PREFIX, P.code, banned.pids());
+  } catch {
+    // No sessionStorage: nothing kept.
+  }
+}
+function restoreBans(code) {
+  banned.clear();
+  try {
+    banned.restore(loadBannedPids(sessionStorage, BAN_PREFIX, code));
+  } catch {
+    // As above.
+  }
+}
+function resetBans() {
+  banned.clear();
+  persistBans();
+}
+
+// A link that opened but has not said hello is held here, taking no seat and
+// showing in no list. Banned or silent for PENDING_MS, it is dropped.
+const PENDING_MS = 10000;
+const pending = new Map();
+function clearPending(id) {
+  clearTimeout(pending.get(id));
+  pending.delete(id);
+}
+function clearAllPending() {
+  for (const t of pending.values()) clearTimeout(t);
+  pending.clear();
 }
 
 // Host: remove a guest or watcher, after a confirm. They are refused for the
@@ -470,7 +506,8 @@ function kickPerson(client) {
   if (!p) return;
   if (!confirm(`Remove ${p.name}?`)) return;
   const id = p.id;
-  banned.add({ id, client });
+  banned.add({ id, client, pid: p.pid });
+  persistBans();
   relay.forget(client);
   P.host.send({ type: "kicked" }, id);
   dropPerson(id);
@@ -521,6 +558,7 @@ async function startHosting(fixedCode = null) {
   if (!fixedCode) store.set(HOST_CODE_KEY, code);
   P.role = "host";
   P.code = code;
+  restoreBans(code); // the same code after a reload keeps its bans; a new one starts clean
   P.message = "";
   $("hostCode").textContent = code;
   $("hostQr").innerHTML = qrToSvg(joinLink(code));
@@ -548,7 +586,16 @@ async function startHosting(fixedCode = null) {
     P.message = detail.status === "error" ? detail.message : "";
     render();
   });
+  host.addEventListener("join", ({ detail }) => {
+    if (host !== P.host) return;
+    clearPending(detail.id);
+    pending.set(detail.id, setTimeout(() => {
+      pending.delete(detail.id);
+      if (host === P.host) host.dropPeer(detail.id);
+    }, PENDING_MS));
+  });
   host.addEventListener("leave", ({ detail }) => {
+    clearPending(detail.id);
     dropPerson(detail.id);
     render();
   });
@@ -648,10 +695,13 @@ function onHostMessage(message, from) {
         P.host.send({ type: "old" }, from);
         return;
       }
+      clearPending(from);
       const meta = P.host.links.get(from)?.metadata;
       const client = typeof meta?.client === "string" && meta.client ? meta.client.slice(0, 32) : from;
-      if (banned.has({ id: from, client })) {
-        refuse(from, "The host removed you from the game.");
+      const pid = validPlayerId(message.pid); // hidden: never shown, relayed or sent on
+      if (banned.has({ id: from, client, pid })) {
+        P.host.send({ type: "kicked" }, from);
+        setTimeout(() => P.host?.dropPeer(from), 400);
         return;
       }
       let p = P.people.find((x) => x.client === client);
@@ -672,6 +722,7 @@ function onHostMessage(message, from) {
       }
       p.id = from;
       p.here = true;
+      if (pid) p.pid = pid;
       if (typeof message.name === "string") p.name = cleanName(message.name, p.name);
       if (typeof message.bumpers === "boolean" && P.phase === "lobby") p.bumpers = message.bumpers;
       sendFull(from);
@@ -752,11 +803,13 @@ function newCode() {
   if (P.online) return;
   stopHosting();
   P.people = [];
+  resetBans();
   store.remove(HOST_CODE_KEY);
   startHosting();
 }
 
 function stopHosting() {
+  clearAllPending();
   P.host?.close();
   P.host = null;
 }
@@ -1115,7 +1168,13 @@ async function attempt(mode) {
   });
   render();
   try {
-    await guest.connect(P.code, { name: myName(), client: clientId(), bumpers: hostGuide(), role: P.want }, { iceServers, timeoutMs: mode === "relay" ? RELAY_TIMEOUT_MS : undefined });
+    await guest.connect(P.code, { name: myName(), client: clientId(), bumpers: hostGuide(), role: P.want }, {
+      iceServers,
+      timeoutMs: mode === "relay" ? RELAY_TIMEOUT_MS : undefined,
+      // The hidden id goes in the hello over the data channel only, never in
+      // the metadata above, which passes through the signalling server.
+      hello: { name: myName(), bumpers: hostGuide(), role: P.want, pid: getPlayerId() },
+    });
     if (guest === P.guest) store.set(LAST_CODE_KEY, P.code);
   } catch {
     if (guest !== P.guest) return;
@@ -1167,7 +1226,6 @@ function onGuestStatus(guest, detail) {
     if (P.mode === "relay") session.set(RELAY_KEY, P.code);
     else session.remove(RELAY_KEY);
     P.lastState = performance.now();
-    guest.send({ type: "hello", v: PROTOCOL_VERSION, name: myName(), bumpers: hostGuide(), role: P.want });
     isRelayed(guest.link).then((relayed) => {
       if (guest !== P.guest || P.relayed === relayed) return;
       P.relayed = relayed;
@@ -1340,7 +1398,8 @@ function leave() {
   clearOnline();
   chatLive = false;
   chat?.clear();
-  banned.clear();
+  resetBans();
+  clearAllPending();
   P.kicked = false;
   P.race = null;
   P.starting = false;

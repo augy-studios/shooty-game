@@ -207,7 +207,9 @@ when the game ends.
   is sent, incoming chat is dropped. The host still relays for others.
 - **Remove.** The host can remove a guest or watcher (button beside their name,
   with a confirm). They are refused for the rest of the session, by broker id
-  and by browser, and see "The host removed you from the game."
+  and by browser, and see "The host removed you from the game." Kicks also
+  use a hidden random per-browser id so a reload doesn't get round them; the
+  id isn't the leaderboard key and never leaves the game connection.
 
 ## Before every deploy
 

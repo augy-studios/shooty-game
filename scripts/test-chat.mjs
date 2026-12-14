@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 
 const JS = join(dirname(fileURLToPath(import.meta.url)), "..", "main-site", "js");
 const core = await import(pathToFileURL(join(JS, "chat-core.js")).href);
-const { makeChatRelay, makeBanList } = await import(pathToFileURL(join(JS, "chat.js")).href);
+const { makeChatRelay, makeBanList, loadBannedPids, saveBannedPids } = await import(pathToFileURL(join(JS, "chat.js")).href);
 
 let failed = 0;
 const check = (name, ok) => {
@@ -74,10 +74,59 @@ function relayHarness(names) {
   check("list clears when the session ends", !bans.has({ id: "p1", client: "c1" }));
 }
 
+// The hidden player id (js/player-id.js), with a stubbed localStorage.
+{
+  const mem = new Map();
+  const stub = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)) };
+  Object.defineProperty(globalThis, "localStorage", { value: stub, configurable: true, writable: true });
+  const url = pathToFileURL(join(JS, "player-id.js")).href;
+  const a = await import(url + "?a");
+  const id = a.getPlayerId();
+  check("player id is valid and stable across calls", a.validPlayerId(id) === id && a.getPlayerId() === id);
+  check("player id is kept in localStorage", mem.get("uwugames.playerId") === id);
+  check("a reload (fresh module) reads the same id", (await import(url + "?b")).getPlayerId() === id);
+  mem.set("uwugames.playerId", "not valid!!");
+  const fresh = (await import(url + "?c")).getPlayerId();
+  check("a junk stored id is replaced", fresh !== "not valid!!" && a.validPlayerId(fresh) === fresh && mem.get("uwugames.playerId") === fresh);
+  check("it is not the leaderboard key", !mem.has("uwushooty.client") && id !== fresh);
+  const bad = [undefined, null, 5, {}, [], "", "short", "x".repeat(65), "has space 123456", "semi;colon-12345", "emoji-\u{1F600}-12345"];
+  check("validPlayerId rejects non-strings, short, long and bad chars", bad.every((v) => a.validPlayerId(v) === null));
+  check("validPlayerId accepts a uuid", a.validPlayerId("123e4567-e89b-12d3-a456-426614174000") !== null);
+}
+
+// Bans by hidden id, through a reload of the same code.
+{
+  const pid = "123e4567-e89b-12d3-a456-426614174000";
+  const bans = makeBanList();
+  bans.add({ id: "p1", client: "c1", pid });
+  check("a banned pid is refused with a new peer id and client key", bans.has({ id: "p9", client: "c9", pid }));
+  check("another pid is welcome", !bans.has({ id: "p9", client: "c9", pid: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" }));
+  check("no pid does not match", !bans.has({ id: "p9", client: "c9", pid: null }));
+  const mem = new Map();
+  const ss = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
+  saveBannedPids(ss, "uwushooty", "ABCD", bans.pids());
+  check("stored as a JSON array under <prefix>.bannedPids", JSON.stringify(JSON.parse(mem.get("uwushooty.bannedPids"))) === JSON.stringify([pid]));
+  const after = makeBanList(); // the host reloads
+  after.restore(loadBannedPids(ss, "uwushooty", "ABCD"));
+  check("bans survive a host reload with the same code", after.has({ id: "x", client: "y", pid }));
+  const other = makeBanList();
+  other.restore(loadBannedPids(ss, "uwushooty", "WXYZ"));
+  check("a different code starts clean", !other.has({ pid }) && !mem.has("uwushooty.bannedPids"));
+  const many = makeBanList();
+  for (let i = 0; i < 60; i++) many.add({ pid: `pid-number-${String(i).padStart(4, "0")}` });
+  check("at most 50 kept, newest last", many.pids().length === 50 && many.pids().at(-1) === "pid-number-0059" && !many.has({ pid: "pid-number-0000" }));
+  bans.clear();
+  check("clear forgets pids", !bans.has({ pid }) && bans.pids().length === 0);
+}
+
 // The wiring in party.js: the types the host and guest handle exist.
 const party = readFileSync(join(JS, "party.js"), "utf8");
 check("party handles chat, chatSlow and kicked", ['case "chat"', 'message.type === "chat"', '"chatSlow"', '"kicked"'].every((t) => party.includes(t)));
 check("chat is rendered with textContent only", !/innerHTML/.test(readFileSync(join(JS, "chat.js"), "utf8").replace(/\/\/.*$/gm, "")));
+
+check("the hidden id is sent only in the hello, never in the metadata", /hello: \{[^}]*pid: getPlayerId\(\)/.test(party) && !/client: clientId\(\)[^}]*pid/.test(party));
+check("a banned hello is answered with kicked", /banned\.has\(\{ id: from, client, pid \}\)\) \{\s*P\.host\.send\(\{ type: "kicked" \}/.test(party));
+check("a link with no hello is dropped", party.includes("PENDING_MS"));
 
 if (failed) {
   console.error(`${failed} failed`);

@@ -10,6 +10,7 @@
 //   createChatPanel             the button and panel. Text goes in with
 //                               textContent only, never innerHTML.
 
+import { validPlayerId } from "./player-id.js";
 import { cleanChat, makeRateLimit, QUICK_CHAT, CHAT_MAX, CHAT_KEEP, chatEnabled, setChatEnabled } from "./chat-core.js";
 
 export { chatEnabled, setChatEnabled, CHAT_MAX, CHAT_KEEP };
@@ -46,25 +47,72 @@ export function makeChatRelay({ nameOf, deliver, broadcast, slow }) {
   };
 }
 
-// Who the host removed: their broker ids and their browser's client key,
-// for as long as the session lasts. A browser that comes back under a new
-// id but the same client key is still refused.
+// Who the host removed: their broker ids, their browser's client key and
+// their hidden player id (js/player-id.js), for as long as the session
+// lasts. A browser that comes back under a new broker id, or after a reload,
+// is still refused. Player ids are never shown, relayed or sent anywhere;
+// at most PID_CAP are kept, the oldest forgotten first.
+export const PID_CAP = 50;
 export function makeBanList() {
   const ids = new Set();
   const clients = new Set();
+  const pids = new Set();
   return {
-    add({ id, client }) {
+    add({ id, client, pid }) {
       if (id) ids.add(id);
       if (client) clients.add(client);
+      if (pid) {
+        pids.delete(pid);
+        pids.add(pid);
+        while (pids.size > PID_CAP) pids.delete(pids.values().next().value);
+      }
     },
-    has({ id, client }) {
-      return Boolean((id && ids.has(id)) || (client && clients.has(client)));
+    has({ id, client, pid }) {
+      return Boolean((id && ids.has(id)) || (client && clients.has(client)) || (pid && pids.has(pid)));
+    },
+    pids() {
+      return [...pids];
+    },
+    restore(list) {
+      for (const pid of Array.isArray(list) ? list : []) this.add({ pid });
     },
     clear() {
       ids.clear();
       clients.clear();
+      pids.clear();
     },
   };
+}
+
+// The banned player ids survive a host reload that hosts the same code, in
+// sessionStorage (this tab only) under `${prefix}.bannedPids`, with the code
+// they belong to under `${prefix}.bannedCode`. `storage` is sessionStorage.
+// Hosting any other code, or leaving, forgets them.
+export function saveBannedPids(storage, prefix, code, pids) {
+  try {
+    if (!pids.length) {
+      storage.removeItem(`${prefix}.bannedPids`);
+      storage.removeItem(`${prefix}.bannedCode`);
+      return;
+    }
+    storage.setItem(`${prefix}.bannedPids`, JSON.stringify(pids.slice(-PID_CAP)));
+    storage.setItem(`${prefix}.bannedCode`, code);
+  } catch {
+    // Storage blocked: the bans last until the page reloads.
+  }
+}
+
+export function loadBannedPids(storage, prefix, code) {
+  try {
+    if (storage.getItem(`${prefix}.bannedCode`) !== code) {
+      saveBannedPids(storage, prefix, code, []);
+      return [];
+    }
+    const list = JSON.parse(storage.getItem(`${prefix}.bannedPids`));
+    return Array.isArray(list) ? list.filter((p) => validPlayerId(p)).slice(-PID_CAP) : [];
+  } catch {
+    return [];
+  }
 }
 
 /* ---- the panel ---- */
