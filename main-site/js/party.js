@@ -46,6 +46,9 @@
 //   host to guest   state { v, phase, match, names, seats, watchers,
 //                   settings, seed, snap }, notice { text },
 //                   full { text }, old, kicked
+//   ranked online matches: a guest sends the host ticket { id }, its own
+//   ranked ticket id, privately; the host keeps it and never passes it on.
+//   At the end the host reports the match with a map of seat to ticket id.
 //   chat (js/chat.js): a guest or watcher sends chat { text }; the host
 //   cleans it, rate limits it, names it from its own list and sends every
 //   guest chat { from, name, text }, or chatSlow to the sender alone. The
@@ -67,7 +70,7 @@ import { cleanSeating, spread, MAX_PLAYERS, MAX_LANES, LEVELS } from "./lanes.js
 import { icon } from "./icons.js";
 import { createChatPanel, makeChatRelay, makeBanList, chatEnabled } from "./chat.js";
 import { MatchSearch, formatWait, MATCH_UNAVAILABLE, parseResume, serialiseResume } from "./matchmaking.js";
-import { clientKey as apiClientKey } from "./api.js";
+import { api, clientKey as apiClientKey } from "./api.js";
 import { getSettings, saveSettings, saveGameSettings } from "./settings.js";
 import { copyText, escapeHtml, store } from "./ui.js";
 import { startMatch, startNetworkMatch, remoteShot, remoteLive, snapshot, applySnapshot, myLive, showSetup, currentGame, busy, toast, closeMatch } from "./game.js";
@@ -120,6 +123,8 @@ const P = {
   retriedTaken: false,
   mode: "direct", // guest: direct | relay, which attempt this is
   relayed: false, // guest: the open link goes through the relay
+  race: null, // the ranked match's race id, from the host: sent to the guests
+  starting: false, // host: asking the server for a ranked ticket
   kicked: false, // guest: the host removed this device
   online: null, // an online match: { role, size, players, settings, joinUntil, retry, fill, failed }
 };
@@ -580,6 +585,7 @@ function stateBase() {
     watchers: unseated().map((p) => ({ id: p.here ? p.id : "", name: p.name, next: p.role === "play" })),
     settings: P.phase === "lobby" ? partySettings() : P.settings,
     seed: P.seed,
+    race: P.race,
     sentAt: Date.now(),
   };
 }
@@ -715,6 +721,12 @@ function onHostMessage(message, from) {
       if (p) relay.post(p.client, message.text);
       break;
     }
+    case "ticket": {
+      // A guest's ranked ticket, for the host's report. Kept here, never sent on.
+      const p = P.people.find((x) => x.id === from && x.here);
+      if (p && typeof message.id === "string" && RACE_ID.test(message.id)) p.ticket = message.id;
+      break;
+    }
     case "guide": {
       const p = P.people.find((x) => x.id === from);
       if (!p || P.phase !== "lobby" || typeof message.on !== "boolean") return;
@@ -749,8 +761,48 @@ function stopHosting() {
   P.host = null;
 }
 
-function startAsHost() {
-  if (P.role !== "host" || P.phase === "playing") return;
+const RACE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+// Why a ranked ticket did not come, in a few words for "Unranked: ...".
+function rankedReason(err) {
+  switch (err?.code) {
+    case "not_configured": return "the leaderboard is not set up on this site.";
+    case "offline": return "no connection to the leaderboard.";
+    case "race_full": return "every seat in the ranked match was taken.";
+    case "race_over": case "no_race": return "the ranked match had expired.";
+    default: return "the leaderboard could not be reached.";
+  }
+}
+
+// Host: a ranked ticket for this match, and its race, or why not.
+async function rankedStart(settings, humans) {
+  try {
+    const t = await api.startRace(settings, humans);
+    if (!t?.game_id || !t.race_id || !cleanSeed(t.seed)) throw new Error("bad ticket");
+    return { ticket: { id: t.game_id, seed: t.seed, race: true }, race: t.race_id, reason: null };
+  } catch (err) {
+    return { ticket: null, race: null, reason: rankedReason(err) };
+  }
+}
+
+// Guest: its own ticket in the host's race, on the host's seed and settings,
+// or why not. A watcher has none.
+async function rankedJoin(race, seed, settings) {
+  try {
+    const t = await api.joinRace(race);
+    if (t?.seed !== seed || t.game !== settings.game || t.difficulty !== settings.difficulty || t.length !== settings.length || Number(t.clock) !== Number(settings.clock)) {
+      return { ticket: null, reason: "the match did not agree with its ticket." };
+    }
+    // Told to the host alone, which names this seat to the server.
+    P.guest?.send({ type: "ticket", id: t.game_id });
+    return { ticket: { id: t.game_id, seed: t.seed, race: true }, reason: null };
+  } catch (err) {
+    return { ticket: null, reason: rankedReason(err) };
+  }
+}
+
+async function startAsHost() {
+  if (P.role !== "host" || P.phase === "playing" || P.starting) return;
   const block = startBlock();
   if (block) {
     toast(block);
@@ -768,13 +820,24 @@ function startAsHost() {
     }
     settings = { ...settings, players, lanes };
   }
+  // Ranked: every person with a seat gets a ticket of their own in one race
+  // on the server's seed. If that cannot be had the match is Unranked, on a
+  // seed dealt here.
+  P.starting = true;
+  P.people.forEach((p) => (p.ticket = null)); // each match, new tickets
+  render();
+  const ranked = await rankedStart(settings, seats.filter((s) => !s.bot).length);
+  P.starting = false;
+  if (P.role !== "host" || P.phase === "playing") return;
   P.frozen = seats;
   P.settings = settings;
-  P.seed = newSeed();
+  P.seed = ranked.ticket?.seed ?? newSeed();
+  P.race = ranked.race;
+  if (!ranked.ticket) toast(`Unranked: ${ranked.reason}`);
   P.match += 1;
   P.phase = "playing";
   P.names = seats.map((s) => s.name);
-  startNetworkMatch({ seed: P.seed, settings: P.settings, names: P.names, me: 0, hooks: hostHooks });
+  startNetworkMatch({ seed: P.seed, settings: P.settings, names: P.names, me: 0, hooks: hostHooks, ticket: ranked.ticket, unranked: ranked.reason });
   broadcast();
   render();
 }
@@ -803,6 +866,15 @@ const hostHooks = {
     broadcast();
   },
   again: () => toLobby(),
+  // Ranked online match: seat -> ticket id of each guest who told us theirs.
+  seatTickets() {
+    const out = {};
+    (P.frozen ?? []).forEach((s, k) => {
+      const t = k > 0 && !s.bot ? personBy(s.key)?.ticket : null;
+      if (t) out[k] = t;
+    });
+    return out;
+  },
   // Whether the person in a seat is still connected: the host and the bots
   // always are.
   present(seat) {
@@ -1175,6 +1247,7 @@ function onGuestMessage(message) {
   P.match = Number.isInteger(message.match) ? message.match : 0;
   P.settings = cleanSettings(message.settings);
   P.seed = cleanSeed(message.seed);
+  P.race = typeof message.race === "string" && RACE_ID.test(message.race) ? message.race : null;
   P.seats = cleanSeats(message.seats) ?? [];
   P.names = P.seats.map((s) => s.name);
 
@@ -1193,7 +1266,15 @@ function onGuestMessage(message) {
   if (open && P.match !== P.joined && P.seed && P.settings && whole) {
     P.joined = P.match;
     P.inMatch = true;
-    startNetworkMatch({ seed: P.seed, settings: P.settings, names: P.names, me, hooks: guestHooks }).then(() => follow(message));
+    // Its own ticket in the host's race, when the host's match is ranked.
+    const { seed, settings, names, race } = { seed: P.seed, settings: P.settings, names: P.names, race: P.race };
+    const ticket = me < 0 ? Promise.resolve({ ticket: null, reason: "you are watching." }) : race ? rankedJoin(race, seed, settings) : Promise.resolve({ ticket: null, reason: "the host's match is not ranked." });
+    ticket
+      .then((t) => {
+        if (!t.ticket && me >= 0) toast(`Unranked: ${t.reason}`);
+        return startNetworkMatch({ seed, settings, names, me, hooks: guestHooks, ticket: t.ticket, unranked: t.reason });
+      })
+      .then(() => follow(message));
   } else if (P.joined === P.match && P.inMatch) follow(message);
   // The host sent everyone back to the lobby.
   if (P.phase === "lobby" && P.inMatch) {
@@ -1261,6 +1342,8 @@ function leave() {
   chat?.clear();
   banned.clear();
   P.kicked = false;
+  P.race = null;
+  P.starting = false;
   if (P.role === "guest") {
     P.guest?.leave();
     store.remove(LAST_CODE_KEY);

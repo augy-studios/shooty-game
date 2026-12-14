@@ -242,7 +242,7 @@ async function askForTicket(settings) {
   }
 }
 
-export async function startMatch({ mode = "bot", names = null, seed = null, settings = setupSettings(), party = null, mine = null, me = 0 } = {}) {
+export async function startMatch({ mode = "bot", names = null, seed = null, settings = setupSettings(), party = null, mine = null, me = 0, ticket = null, unranked = null } = {}) {
   const watcher = mode === "party" && me < 0;
   if (S.starting) return;
   S.starting = true;
@@ -270,7 +270,13 @@ export async function startMatch({ mode = "bot", names = null, seed = null, sett
   S.chosenSeed = Boolean(chosen) && mode === "bot";
   S.ticket = null;
   S.unscored = null;
-  if (mode !== "bot") S.unscored = "Matches with a friend are not added to the leaderboard.";
+  if (mode === "party") {
+    // An online match is ranked when it has a ticket of its own for this
+    // seed (js/party.js asked for it); otherwise it is played Unranked.
+    if (ticket && ticket.race && ticket.seed === chosen) S.ticket = ticket;
+    else S.unscored = `Unranked${unranked ? `: ${unranked}` : "."}`;
+    if (me < 0) S.ticket = null;
+  } else if (mode !== "bot") S.unscored = "Two people on one device are not added to the leaderboard.";
   else if (chosen) S.unscored = "Matches on a chosen seed are not added to the leaderboard.";
   else {
     $("playBotBtn").disabled = true;
@@ -347,10 +353,10 @@ export async function startMatch({ mode = "bot", names = null, seed = null, sett
 // settings. `me` is this device's player.
 // For bowling, `settings` carries the players and lanes and `me` is this
 // device's seat among them.
-export function startNetworkMatch({ seed, settings, names, me, hooks }) {
+export function startNetworkMatch({ seed, settings, names, me, hooks, ticket = null, unranked = null }) {
   // `me` -1 is a watcher: no seat, no input, nothing sent.
-  if (hasLanes(settings)) return startMatch({ mode: "party", seed, settings, names, party: hooks, me });
-  return startMatch({ mode: "party", seed, settings, names, party: hooks, mine: [me === 0, me === 1], me });
+  if (hasLanes(settings)) return startMatch({ mode: "party", seed, settings, names, party: hooks, me, ticket, unranked });
+  return startMatch({ mode: "party", seed, settings, names, party: hooks, mine: [me === 0, me === 1], me, ticket, unranked });
 }
 
 function leaveMatch() {
@@ -1456,8 +1462,17 @@ function driveLive(state) {
 
 /* ---- the end of a match ---- */
 
+// The seat this device played in an online match, or -1.
+function mySeat() {
+  if (S.lanes) return S.me;
+  return S.mine ? S.mine.indexOf(true) : -1;
+}
+
 function scorable() {
-  return Boolean(S.ticket) && S.match?.settings.mode === "bot" && S.match.over?.by === "done";
+  if (!S.ticket) return false;
+  // A ranked online match: this device's own seat, once everyone is done.
+  if (S.ticket.race) return S.screen === "result" && mySeat() >= 0 && (S.lanes ? lanesOver(S.lanes)?.by === "done" : S.match?.over?.by === "done");
+  return S.match?.settings.mode === "bot" && S.match.over?.by === "done";
 }
 
 function endMatch() {
@@ -1467,7 +1482,11 @@ function endMatch() {
   show("tapHint", false);
   S.controls?.cancel();
   S.holdTurn = -1;
-  if (S.ticket) S.finishing = api.finish(S.ticket.id, S.record).catch(() => null);
+  // A ranked online match is reported by its host alone: the host's record is
+  // the match, and its map of seats binds each guest's result. A guest's own
+  // ticket is used only when it submits.
+  if (S.ticket && !S.ticket.race) S.finishing = api.finish(S.ticket.id, S.record).catch(() => null);
+  else if (S.ticket && S.party?.role === "host") S.finishing = api.finish(S.ticket.id, S.record, S.party.seatTickets?.()).catch(() => null);
   S.party?.ended?.();
   S.playedAt = Date.now();
   if (S.lanes) {
@@ -1663,12 +1682,24 @@ async function submit(name) {
   msg.textContent = "Adding...";
   try {
     await S.finishing;
-    const out = await api.submit(S.ticket.id, S.record, name);
+    // A ranked online match: the host's device may still be reporting its
+    // end, which makes the server ask for a moment.
+    let out;
+    for (let tries = 0; ; tries++) {
+      try {
+        out = await api.submit(S.ticket.id, S.record, name);
+        break;
+      } catch (err) {
+        if (err.code !== "host_pending" || tries >= 5) throw err;
+        msg.textContent = "Waiting for the host's device...";
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+    }
     S.submitted = true;
     saveSettings({ name: out.name });
     show("submitForm", false);
     show("submitted", true);
-    $("submittedText").textContent = `Added as ${out.name}: ${fmt(out.score)} points. Best ${fmt(out.best_score)}, ranked ${out.rank}. Total ${fmt(out.total)} over ${out.matches} matches, ranked ${out.total_rank}.`;
+    $("submittedText").textContent = `${out.board === "online" ? "Added to the Online board as" : "Added as"} ${out.name}: ${fmt(out.score)} points. Best ${fmt(out.best_score)}, ranked ${out.rank}. Total ${fmt(out.total)} over ${out.matches} matches, ranked ${out.total_rank}.`;
     msg.textContent = "";
   } catch (err) {
     msg.textContent = err.code === "offline" ? "Adding a match needs a connection. Try again once you are back online." : err.message || "That did not go through.";
@@ -1692,7 +1723,7 @@ async function shareReplay() {
   try {
     let body;
     if (S.shared?.id) body = null;
-    else if (S.ticket && scorable()) {
+    else if (S.ticket && !S.ticket.race && scorable()) {
       await S.finishing;
       body = { game_id: S.ticket.id, name: S.submitted ? getSettings().name : null };
     } else body = { record, name: S.names?.[0] && S.match?.settings.mode === "bot" ? getSettings().name : null, played_at: new Date().toISOString() };
@@ -2010,7 +2041,7 @@ export function initGame({ onFriend }) {
   });
   $("shareBtn").addEventListener("click", shareReplay);
   $("menuBtn").addEventListener("click", showMenu);
-  $("resultBoardBtn").addEventListener("click", () => openLeaderboard(S.game, "best"));
+  $("resultBoardBtn").addEventListener("click", () => openLeaderboard(S.game, "best", S.ticket?.race ? "online" : "solo"));
   $("submitForm").addEventListener("submit", (e) => {
     e.preventDefault();
     const name = $("nameInput").value.trim();

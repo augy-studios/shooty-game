@@ -295,7 +295,7 @@ record and its clock 20 times a second, which is also the heartbeat; each
 device sends its shots, and its hands while it aims, so each sees the other
 aim live.
 
-Matches with a friend never go on the leaderboard.
+Matches with other people are ranked on the separate Online leaderboard (see Ranked online matches); two people on one device are not ranked.
 
 **Privacy:** between two devices on a direct path each learns the other's
 public IP address, as any peer-to-peer connection does, and PeerJS's broker
@@ -337,12 +337,65 @@ the same size are matched: a Darts searcher never meets a Bowling one.
   ABC123." A guest joins the same code again, retrying while the host is itself
   reloading, and on failure shows the normal error. No new search starts. The
   key is cleared when the player leaves, cancels, is removed or the match fails.
-- Online matches are not added to the leaderboard, like any match with a friend.
+- Online matches are ranked on the Online leaderboard (see Ranked online matches below); if that cannot be set up the match is played Unranked.
 - **Migrations:** `003_uwugames_matchmaking.sql` (shared, already applied to the
   live database, safe to run again) and `004_uwushooty_match_skill.sql`. Until
   004 is applied everyone searches unrated.
 - **Manual Vercel Firewall rule:** `/api/match`, keyed by IP, 120 requests per
   60 seconds, action Deny.
+
+## Ranked online matches
+
+Matches between people, found online or played with a code, go on their own
+**Online** leaderboard (the Online tab beside "Against the bot"), not the solo
+boards. Matches on one device, and watching, are never ranked.
+
+- **A ticket each.** The host's ranked start (`POST /api/game/start` with
+  `race: true, race_size`) is an ordinary ticket plus a `race_id`, on the
+  server's seed. Each guest with a seat calls it with that `race_id` and gets
+  a ticket of its own under its own client key, on the host's seed and
+  settings. Seats: 2, or up to 10 in Bowling; ten minutes to join; a guest
+  that loses the race for the last seat gives it back; the same browser
+  asking again gets the same ticket. Everyone's seed is the server's, so
+  nobody can know it ahead. Each ticket keeps its own start time, which the
+  overlap check and the 12 hour expiry use.
+- **The host binds the seats.** A guest tells the host its ticket id, privately
+  over the data channel (`ticket`), and the host never passes it on. When the
+  match ends the host's device reports it (`POST /api/game/finish` with
+  `seats`, a map of seat to ticket id), and the server binds those seats in
+  one step, only for rows of the same race. The host is seat 0. A map is
+  refused (`bad_seats`) if it names a row twice, the host's own row, a row of
+  another race or one that does not exist, a seat outside `race_size` or one
+  nobody plays (a bot). Seats are never bound by guests and never change once
+  bound. A guest sends no seat and no report.
+- **Scored from the host's record.** The match's one record is the host's,
+  stored on the host's row. When a guest submits, the API plays that record
+  again (`api/_lib/verify.js` `checkParty`: `js/sim.js` for two players,
+  `js/lanes.js` for a Bowling party) and scores the guest's bound seat: its
+  points, the difficulty and length, and the win bonus if it won. The timing
+  and precision checks look at that seat's own shots in the host's record.
+  The host's own submit is its own record, seat 0.
+- **If the host has not reported yet,** or the guest's seat is not bound yet, a
+  guest's submit answers `host_pending`; the page asks again for about ten
+  seconds.
+- **A guest's own record** may still be sent. It is compared with the host's,
+  ignoring display names, but a difference never blocks the result: it is
+  logged and the reply carries `record_differs: true`, for debugging.
+- **Trust.** The host is the referee, as in play: a dishonest host could
+  report shots its guests did not play, and its guests are scored from them.
+  Two people agreeing to trade results are not stopped, as with any game that
+  runs in the browser.
+- **Unranked.** If the ranked start fails (offline, or migration 005 is not
+  applied) the match is played Unranked on a seed dealt by the host, and says
+  so on screen and on the result.
+- **Migration 005** (`migrations/005_uwushooty_online_ranked.sql`): race
+  columns on `uwushooty_games`, `uwushooty_online_leaderboard` with its two
+  views, and the service-role-only functions `uwushooty_race_bind`,
+  `uwushooty_race_finish` and `uwushooty_online_submit`. Run it before
+  deploying this version. `GET /api/leaderboard?scope=online` reads the board.
+- The party protocol is version 4: the host's state carries the race id.
+- `node scripts/test-race.mjs` tests it against an in-memory stand-in for
+  Supabase.
 
 ## Live chat
 

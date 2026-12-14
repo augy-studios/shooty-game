@@ -66,12 +66,20 @@ export const api = {
   // been worked out ahead.
   start: ({ game, difficulty, length, clock }) =>
     call("POST", "/api/game/start", { client_key: clientKey(), game, difficulty, length, clock }, { timeout: 3000 }),
-  finish: (gameId, record) => call("POST", "/api/game/finish", { game_id: gameId, client_key: clientKey(), record }),
+  // Ranked online matches: the host opens a race for `size` seats, each
+  // guest takes a ticket of its own in it.
+  startRace: ({ game, difficulty, length, clock }, size) =>
+    call("POST", "/api/game/start", { client_key: clientKey(), game, difficulty, length, clock, race: true, race_size: size }, { timeout: 3000 }),
+  joinRace: (raceId) => call("POST", "/api/game/start", { client_key: clientKey(), race_id: raceId }, { timeout: 3000 }),
+  // `seats` is a ranked online match's host only: seat -> ticket id, the
+  // guests' tickets as they told the host (never shared with anyone else).
+  finish: (gameId, record, seats) =>
+    call("POST", "/api/game/finish", { game_id: gameId, client_key: clientKey(), record, ...(seats ? { seats } : {}) }),
   submit: (gameId, record, name) =>
     call("POST", "/api/game/submit", { game_id: gameId, client_key: clientKey(), record, name }, { timeout: 30000 }),
   checkName: (name) => call("POST", "/api/leaderboard/name", { name }),
-  leaderboard: (game, board) =>
-    call("GET", `/api/leaderboard?game=${encodeURIComponent(game)}&board=${encodeURIComponent(board)}`),
+  leaderboard: (game, board, scope = "solo") =>
+    call("GET", `/api/leaderboard?game=${encodeURIComponent(game)}&board=${encodeURIComponent(board)}&scope=${encodeURIComponent(scope)}`),
   // A checked replay of a match the API started, or any record.
   createReplay: (body) => call("POST", "/api/replay/create", { ...body, client_key: clientKey() }),
   replay: (id) => call("GET", `/api/replay?id=${encodeURIComponent(id)}`),

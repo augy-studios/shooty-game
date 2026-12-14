@@ -337,7 +337,7 @@
                 </div>
             </form>
         </div>
-        <p class="field-note">Find a match pairs you with other players who are searching too. Matches with a friend, found online or not, are not added to the leaderboard. In Kicks, the computer keeps goal for both of you. In Bowling, each of you picks your own gutter guide, and a party on other devices can hold up to ten players on up to ten lanes, with bots. Anyone else can join to watch, in any game.</p>
+        <p class="field-note">Find a match pairs you with other players who are searching too. Matches with other people, found online or played with a code, are ranked on the Online leaderboard when everyone is online; if that cannot be set up the match is played Unranked. In Kicks, the computer keeps goal for both of you. In Bowling, each of you picks your own gutter guide, and a party on other devices can hold up to ten players on up to ten lanes, with bots. Anyone else can join to watch, in any game.</p>
         <button id="friendBackBtn" class="btn btn-quiet pill" type="button"><span data-icon="back"></span>Back</button>
     </section>
 
@@ -376,6 +376,7 @@
         </div>
         <p id="partySettings" class="field-note party-settings hidden"></p>
         <p id="partyStatus" class="net-status" role="status" aria-live="polite"></p>
+        <p class="field-note">A match with other people is ranked on the Online leaderboard: everyone's own result, scored from the host's record. If the leaderboard cannot be reached when it starts, it is played Unranked and says so.</p>
         <p class="field-note">Every device needs to be on the same wifi, or sharing a hotspot with the others.</p>
 
         <div class="round-actions">
@@ -469,13 +470,17 @@
                 <button class="mode-btn" type="button" role="tab" data-game="kicks" aria-selected="false" aria-controls="boardBody">Kicks</button>
                 <button class="mode-btn" type="button" role="tab" data-game="bowling" aria-selected="false" aria-controls="boardBody">Bowling</button>
             </div>
+            <div class="mode-toggle" id="boardScope" role="tablist" aria-label="Which matches">
+                <button class="mode-btn active" type="button" role="tab" data-scope="solo" aria-selected="true" aria-controls="boardBody">Against the bot</button>
+                <button class="mode-btn" type="button" role="tab" data-scope="online" aria-selected="false" aria-controls="boardBody">Online</button>
+            </div>
             <div class="mode-toggle" id="boardTabs" role="tablist" aria-label="Board">
                 <button class="mode-btn active" type="button" role="tab" data-board="best" aria-selected="true" aria-controls="boardBody">Best score</button>
                 <button class="mode-btn" type="button" role="tab" data-board="total" aria-selected="false" aria-controls="boardBody">Total points</button>
             </div>
             <div id="boardBody" class="board-body" role="tabpanel"></div>
             <p id="boardNote" class="mode-note"></p>
-            <p class="mode-note">Matches against the bot started online count. Anyone who picks the same name shares its entry.</p>
+            <p class="mode-note">Matches against the bot started online count, and matches with other people online have their own Online tab. Anyone who picks the same name shares its entry.</p>
         </div>
     </div>
 
