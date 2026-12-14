@@ -97,6 +97,18 @@ const cancelled = await call({ action: "cancel", client_key: KEY, game: "bowling
 check("cancel", cancelled.json?.status === "cancelled" && rpcs[0]?.name === "uwugames_match_cancel");
 check("cancel uses the same app as the poll", rpcs[0]?.args.p_app === "shooty-bowling");
 
+// Reopening a match after a reload (js/matchmaking.js).
+const { parseResume, serialiseResume, RESUME_MAX_AGE_MS } = await import(pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), "..", "main-site", "js", "matchmaking.js")).href);
+const GAMES = ["archery", "darts", "hoops", "kicks", "bowling"];
+const t0 = 1_000_000_000_000;
+const stored = serialiseResume({ role: "host", code: "BCDFGH", game: "bowling", size: 4, players: [{ name: "Ann", host: true }], settings: { game: "Bowling", n: 3 } }, t0);
+const back = parseResume(stored, GAMES, t0 + 60000);
+check("resume keeps role, code, game, size and players", back?.role === "host" && back.code === "BCDFGH" && back.game === "bowling" && back.size === 4 && back.players[0].name === "Ann" && back.settings.n === 3);
+check("resume is dropped after 15 minutes", parseResume(stored, GAMES, t0 + RESUME_MAX_AGE_MS + 1) === null && parseResume(stored, GAMES, t0 + RESUME_MAX_AGE_MS) !== null);
+check("resume with an unknown game is dropped", parseResume(stored.replace("bowling", "chess"), GAMES, t0) === null);
+check("resume with a bad code, role or size is dropped", ["BC DFGH", "x"].every((c) => parseResume(stored.replace("BCDFGH", c), GAMES, t0) === null) && parseResume(stored.replace('"host"', '"boss"'), GAMES, t0) === null && parseResume(stored.replace('"size":4', '"size":1'), GAMES, t0) === null);
+check("resume from the future or not JSON is dropped", parseResume(stored, GAMES, t0 - 3_600_000) === null && parseResume("{nope", GAMES, t0) === null && parseResume(null, GAMES, t0) === null);
+
 if (failed) {
   console.error(`match test failed: ${failed}`);
   process.exit(1);

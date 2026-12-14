@@ -120,6 +120,14 @@ the same size are matched: a Darts searcher never meets a Bowling one.
   the others join that code and see the host's options on "Match found". The
   match starts when everyone is in, or after 30 seconds with at least two. A
   guest retries a host that is not on the broker yet for about 20 seconds.
+- **Reload.** The match is remembered for the tab (`sessionStorage`
+  `uwushooty.onlineMatch`: role, code, game, size, players, options, time).
+  After a reload within 15 minutes the host hosts the same code again (its
+  personal host code is left alone) with the same game, as an ordinary party it
+  starts by hand: "Reopened your online match: players can rejoin with code
+  ABC123." A guest joins the same code again, retrying while the host is itself
+  reloading, and on failure shows the normal error. No new search starts. The
+  key is cleared when the player leaves, cancels, is removed or the match fails.
 - Online matches are not added to the leaderboard, like any match with a friend.
 - **Migrations:** `003_uwugames_matchmaking.sql` (shared, already applied to the
   live database, safe to run again) and `004_uwushooty_match_skill.sql`. Until

@@ -61,12 +61,12 @@ import {
 } from "./net.js";
 import { qrToSvg } from "./qr.js";
 import { newSeed, cleanSeed } from "./seed.js";
-import { GAMES, DIFFICULTIES, cleanGame, cleanDifficulty, cleanLength, cleanClock } from "./rules.js";
+import { GAMES, GAME_IDS, DIFFICULTIES, cleanGame, cleanDifficulty, cleanLength, cleanClock } from "./rules.js";
 import { cleanRecord } from "./record.js";
 import { cleanSeating, spread, MAX_PLAYERS, MAX_LANES, LEVELS } from "./lanes.js";
 import { icon } from "./icons.js";
 import { createChatPanel, makeChatRelay, makeBanList, chatEnabled } from "./chat.js";
-import { MatchSearch, formatWait, MATCH_UNAVAILABLE } from "./matchmaking.js";
+import { MatchSearch, formatWait, MATCH_UNAVAILABLE, parseResume, serialiseResume } from "./matchmaking.js";
 import { clientKey as apiClientKey } from "./api.js";
 import { getSettings, saveSettings, saveGameSettings } from "./settings.js";
 import { copyText, escapeHtml, store } from "./ui.js";
@@ -75,6 +75,7 @@ import { startMatch, startNetworkMatch, remoteShot, remoteLive, snapshot, applyS
 const HOST_CODE_KEY = "uwushooty.hostCode";
 const LAST_CODE_KEY = "uwushooty.lastCode";
 const CLIENT_KEY = "uwushooty.client"; // sessionStorage: this tab, so a reload takes its seat back
+const MATCH_KEY = "uwushooty.onlineMatch"; // sessionStorage: this tab's online match, to reopen it after a reload
 const RELAY_KEY = "uwushooty.relayCode"; // sessionStorage: the code that last needed the relay
 const STALE_MS = 2000;
 const PREFETCH_AFTER_MS = 5000;
@@ -528,6 +529,7 @@ async function startHosting(fixedCode = null) {
       P.status = "error";
       P.message = "That match code was taken.";
       P.online.failed = true;
+      forgetMatch();
       render();
       return;
     }
@@ -867,7 +869,7 @@ function startSearch() {
   mine.addEventListener("matched", ({ detail }) => {
     if (mine !== search) return;
     search = null;
-    onMatched(detail);
+    onMatched(detail, game);
   });
   $("matchStatus").textContent = `Searching for ${label} players\u2026 0:00`;
   show("matchError", false);
@@ -883,14 +885,25 @@ function cancelSearch() {
   renderMatchBox();
 }
 
+// The online match this tab is in, kept so a reload reopens it as a party.
+function rememberMatch(m, game) {
+  session.set(MATCH_KEY, serialiseResume({ role: m.role, code: m.code, game, size: m.size, players: m.players, settings: m.settings }));
+}
+
+function forgetMatch() {
+  session.remove(MATCH_KEY);
+}
+
 function clearOnline() {
+  forgetMatch();
   if (!P.online) return;
   clearTimeout(P.online.retry);
   clearTimeout(P.online.fill);
   P.online = null;
 }
 
-function onMatched(m) {
+function onMatched(m, game) {
+  rememberMatch(m, game);
   const players = [...m.players].sort((a, b) => Number(b.host) - Number(a.host));
   P.online = { role: m.role, size: m.size, players, settings: m.settings, joinUntil: Date.now() + MATCH_JOIN_FOR_MS, retry: null, fill: null, failed: false };
   show("matchError", false);
@@ -908,7 +921,7 @@ const presentPlayers = () => 1 + playing().filter((p) => p.here).length;
 // Host: the match starts once everyone matched is here.
 function checkFilled() {
   const o = P.online;
-  if (!o || o.role !== "host" || P.phase !== "lobby" || P.status !== "connected") return;
+  if (!o || o.role !== "host" || o.resumed || P.phase !== "lobby" || P.status !== "connected") return;
   if (presentPlayers() >= o.size) {
     clearTimeout(o.fill);
     startAsHost();
@@ -924,6 +937,7 @@ function fillTimeout() {
     return;
   }
   stopHosting();
+  forgetMatch();
   P.status = "error";
   P.message = "Nobody joined the match.";
   o.failed = true;
@@ -944,9 +958,24 @@ function renderOnline() {
   if (!o) return;
   $("matchPlayers").innerHTML = o.players.map((p) => `<li class="seat"><span class="seat-name">${escapeHtml(p.name || "Player")}</span><span class="seat-state">${p.host ? "Host" : ""}</span></li>`).join("");
   const opts = Object.values(o.settings ?? {}).map((v) => String(v)).join(", ");
-  $("matchOptions").textContent = opts ? `Host's options: ${opts}.` : "";
+  const note = o.resumed && o.role === "host" ? `Reopened your online match: players can rejoin with code ${P.code}. Start it when you are ready. ` : "";
+  $("matchOptions").textContent = note + (opts ? `Host's options: ${opts}.` : "");
   const dead = o.failed || (P.role === "guest" && ["error", "unreachable"].includes(P.status));
   show("matchAgainBtn", dead);
+}
+
+// A reload during an online match: reopen it as an ordinary party, same game
+// and same code. The host hosts the code again (the personal host code is left
+// alone) and starts by hand; a guest joins it again, retrying while the host
+// is itself reloading. No new search is started.
+function resumeMatch(m) {
+  showSetup(m.game);
+  const players = [...m.players].sort((a, b) => Number(b.host) - Number(a.host));
+  P.online = { role: m.role, size: m.size, players, settings: m.settings, joinUntil: Date.now() + MATCH_JOIN_FOR_MS, retry: null, fill: null, failed: false, resumed: true };
+  sheetsParty();
+  if (m.role === "host") startHosting(m.code);
+  else join(m.code, { role: "play" });
+  render();
 }
 
 /* ---- joining ---- */
@@ -1059,6 +1088,7 @@ function onGuestStatus(guest, detail) {
     P.online.failed = true;
     detail = { ...detail, message: "The host did not show up." };
   }
+  if (P.online && ["error", "unreachable"].includes(detail.status)) forgetMatch();
   P.status = detail.status;
   P.message = detail.status === "error" ? detail.message : "";
   if (detail.status === "connected") {
@@ -1095,6 +1125,7 @@ function onGuestMessage(message) {
     P.guest = null;
     guest?.close();
     P.status = "error";
+    forgetMatch();
     P.message = typeof message.text === "string" ? message.text.slice(0, 120) : "This party is full.";
     render();
     return;
@@ -1105,6 +1136,7 @@ function onGuestMessage(message) {
     guest?.close();
     store.remove(LAST_CODE_KEY);
     session.remove(RELAY_KEY);
+    forgetMatch();
     P.kicked = true;
     P.status = "error";
     P.message = "The host removed you from the game.";
@@ -1461,11 +1493,16 @@ export function initParty({ joinCode = null, forceRelay = false } = {}) {
     // Storage blocked: nothing remembered.
   }
   const initial = normaliseCode(joinCode) || "";
+  const resume = parseResume(session.get(MATCH_KEY), GAME_IDS);
   if (initial) {
+    forgetMatch(); // a join link is a new party
     $("joinInput").value = initial;
     join(initial, { forceRelay });
-  } else if (normaliseCode(remembered)) {
-    $("joinInput").value = normaliseCode(remembered);
+  } else if (resume) {
+    resumeMatch(resume);
+  } else {
+    forgetMatch(); // stale or damaged
+    if (normaliseCode(remembered)) $("joinInput").value = normaliseCode(remembered);
   }
   render();
 }

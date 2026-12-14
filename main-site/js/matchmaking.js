@@ -161,3 +161,47 @@ export function formatWait(ms) {
   const s = Math.floor(ms / 1000);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
+
+/* ---- reopening a match after a reload ---- */
+
+// An online match is remembered for the tab (sessionStorage) so that a reload
+// reopens it as an ordinary party: the host hosts the same code again and the
+// guests join it again. One key; cleared when the player leaves, cancels or
+// the party ends, and ignored once it is older than this.
+export const RESUME_MAX_AGE_MS = 15 * 60 * 1000;
+
+// What was stored, checked, or null when it is missing, malformed or stale.
+// `games` is the list of valid game ids.
+export function parseResume(raw, games, now = Date.now()) {
+  let v = null;
+  try {
+    v = typeof raw === "string" ? JSON.parse(raw) : raw;
+  } catch {
+    return null;
+  }
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const at = Number(v.at);
+  if (!Number.isFinite(at) || now - at > RESUME_MAX_AGE_MS || at - now > 60000) return null;
+  if (v.role !== "host" && v.role !== "guest") return null;
+  const code = typeof v.code === "string" ? v.code.toUpperCase() : "";
+  if (!/^[A-Z0-9]{4,12}$/.test(code)) return null;
+  if (typeof v.game !== "string" || !games.includes(v.game)) return null;
+  const size = Number(v.size);
+  if (!Number.isInteger(size) || size < 2 || size > 16) return null;
+  const players = Array.isArray(v.players)
+    ? v.players.slice(0, 16).map((p) => ({ name: String(p?.name ?? "").slice(0, 40), host: p?.host === true }))
+    : [];
+  const settings = {};
+  if (v.settings && typeof v.settings === "object" && !Array.isArray(v.settings)) {
+    for (const [k, x] of Object.entries(v.settings).slice(0, 8)) {
+      if (/^[A-Za-z0-9_]{1,24}$/.test(k) && (typeof x === "string" || typeof x === "boolean" || (typeof x === "number" && Number.isFinite(x)))) {
+        settings[k] = typeof x === "string" ? x.slice(0, 40) : x;
+      }
+    }
+  }
+  return { role: v.role, code, game: v.game, size, players, settings, at };
+}
+
+export function serialiseResume({ role, code, game, size, players, settings }, now = Date.now()) {
+  return JSON.stringify({ role, code, game, size, players, settings, at: now });
+}
