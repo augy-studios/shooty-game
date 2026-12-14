@@ -781,8 +781,11 @@ function startSearch() {
   clearOnline();
   const sizes = matchSizes();
   const size = sizes.includes(Number($("matchSize").value)) ? Number($("matchSize").value) : 2;
+  const game = currentGame();
+  const label = GAMES[game].label;
   const mine = new MatchSearch({
     clientKey: apiClientKey(),
+    game,
     size,
     code: generateCode(),
     name: getSettings().name ?? "",
@@ -792,7 +795,7 @@ function startSearch() {
   mine.addEventListener("status", ({ detail }) => {
     if (mine !== search) return;
     const others = Math.max(0, detail.searching - 1);
-    $("matchStatus").textContent = `Searching for players\u2026 ${formatWait(detail.waitedMs)}${detail.searching > 0 ? `, ${others === 1 ? "1 other is" : `${others} others are`} searching` : ""}`;
+    $("matchStatus").textContent = `Searching for ${label} players\u2026 ${formatWait(detail.waitedMs)}${detail.searching > 0 ? `, ${others === 1 ? "1 other is" : `${others} others are`} searching` : ""}`;
   });
   mine.addEventListener("error", ({ detail }) => {
     if (mine !== search) return;
@@ -806,7 +809,7 @@ function startSearch() {
     search = null;
     onMatched(detail);
   });
-  $("matchStatus").textContent = "Searching for players\u2026 0:00";
+  $("matchStatus").textContent = `Searching for ${label} players\u2026 0:00`;
   show("matchError", false);
   mine.start();
   renderMatchBox();

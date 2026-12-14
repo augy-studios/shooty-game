@@ -101,10 +101,13 @@ call the functions.
 the same time, then plays over the existing peer to peer pairing (STUN, with
 the Cloudflare TURN relay as fallback). The searcher picks the match size: 2,
 or 2 to 10 in Bowling, the only game with bigger parties. Only players who
-chose the same size are matched.
+picked the same mini-game (the one selected when they press Find a match) and
+the same size are matched: a Darts searcher never meets a Bowling one.
 
 - **Queue.** One table shared by every uwugames app (`uwugames_matchmaking`),
-  used through `POST /api/match` (`api/match.js`, app name `shooty`) and
+  used through `POST /api/match` (`api/match.js`, one queue per game, app name `shooty-<game>`: `shooty-archery`,
+  `shooty-darts`, `shooty-hoops`, `shooty-kicks`, `shooty-bowling`; a missing or
+  unknown `game` is a 400; poll and cancel both send it) and
   `js/matchmaking.js`, which polls about every two seconds.
 - **Skill first, then anyone.** Skill is this browser's percentile (0 to 1)
   among everyone with a leaderboard match, worked out on the server from the

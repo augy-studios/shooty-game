@@ -4,13 +4,14 @@
 // The server keeps one queue for every uwugames app (uwugames_matchmaking in
 // the shared database; see migrations/*_uwugames_matchmaking.sql). A search
 // polls about every two seconds. Players are matched with others who picked
+// the same mini-game (`game`, a game id: each game has its own queue) and
 // the same match size, by skill first (a percentile from each player's own
 // ranked leaderboard history, worked out on the server), widening until,
 // after 30 seconds, anyone matches. The longest waiting player hosts, with
 // their code and their options; everyone else joins that code.
 //
 // Usage:
-//   const search = new MatchSearch({ clientKey, size, code, name, settings });
+//   const search = new MatchSearch({ clientKey, game, size, code, name, settings });
 //   search.addEventListener("status", ({ detail }) => ...);  // searching
 //   search.addEventListener("matched", ({ detail }) => ...); // { role, code, size, players, settings, matchId }
 //   search.addEventListener("error", ({ detail }) => ...);   // { message }
@@ -28,9 +29,10 @@ const MAX_FAILURES = 4;
 export const MATCH_UNAVAILABLE = "Online matches are not available right now. Hosting with a code still works.";
 
 export class MatchSearch extends EventTarget {
-  constructor({ clientKey, size = 2, code, name = "", settings = {}, endpoint = MATCH_ENDPOINT }) {
+  constructor({ clientKey, game, size = 2, code, name = "", settings = {}, endpoint = MATCH_ENDPOINT }) {
     super();
     this.clientKey = clientKey;
+    this.game = game;
     this.size = size;
     this.code = code;
     this.name = name;
@@ -64,7 +66,7 @@ export class MatchSearch extends EventTarget {
     fetch(this.endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "cancel", client_key: this.clientKey, ticket }),
+      body: JSON.stringify({ action: "cancel", client_key: this.clientKey, ticket, game: this.game }),
       keepalive: true,
     }).catch(() => {});
   }
@@ -92,6 +94,7 @@ export class MatchSearch extends EventTarget {
           action: "poll",
           client_key: this.clientKey,
           ticket: this.ticket,
+          game: this.game,
           size: this.size,
           code: this.code,
           name: this.name,

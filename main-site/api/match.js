@@ -1,15 +1,16 @@
 // POST /api/match
-//   { action: "poll", client_key, ticket?, size, code, name?, settings? }
+//   { action: "poll", client_key, ticket?, game, size, code, name?, settings? }
 //     -> { status: "waiting", ticket, size, waited_ms, searching }
 //      | { status: "matched", ticket, match_id, role: "host" | "guest", size,
 //          code, settings, players: [{ name, host }] }
 //      | { status: "expired" }          (search again without a ticket)
-//   { action: "cancel", client_key, ticket } -> { status: "cancelled" }
+//   { action: "cancel", client_key, ticket, game } -> { status: "cancelled" }
 //
 // Online matches (js/matchmaking.js): one queue shared by every uwugames app,
 // in uwugames_matchmaking (migrations/*_uwugames_matchmaking.sql). A search
-// polls this about every two seconds. Players are matched with others who
-// picked the same size, by skill first, until after 30 seconds anyone
+// polls this about every two seconds. Each mini-game has its own queue
+// (app "shooty-<game>"), so players are only matched with others who picked
+// the same game, then the same size, by skill first, until after 30 seconds anyone
 // matches. Skill is worked out here, once per search, from this browser's own
 // ranked history in this game (_lib/skill.js); the browser never sends it.
 //
@@ -19,9 +20,11 @@
 import { clientKey, endpoint, HttpError } from "./_lib/http.js";
 import { rpc } from "./_lib/supabase.js";
 import { skillFor } from "./_lib/skill.js";
+import { GAME_IDS } from "../js/rules.js";
 
-// This app's name in the shared queue, and the largest match it plays.
-const APP = "shooty";
+// This app's queue names in the shared queue: "shooty-<game>", one for each
+// mini-game, and the largest match it plays.
+const APP_PREFIX = "shooty";
 const MAX_SIZE = 10; // Bowling parties hold up to ten players (js/lanes.js MAX_PLAYERS).
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -31,6 +34,14 @@ function ticketId(value) {
   const id = typeof value === "string" ? value.trim().toLowerCase() : "";
   if (!UUID.test(id)) throw new HttpError(400, "bad_ticket");
   return id;
+}
+
+// The queue (app name) for a mini-game. Missing or unknown games are refused.
+function queueApp(value) {
+  if (typeof value !== "string" || !GAME_IDS.includes(value)) throw new HttpError(400, "bad_game");
+  const app = `${APP_PREFIX}-${value}`;
+  if (!/^[a-z0-9-]{2,32}$/.test(app)) throw new HttpError(400, "bad_game");
+  return app;
 }
 
 function matchSize(value) {
@@ -69,12 +80,14 @@ export default endpoint("POST", async ({ body }) => {
   const key = clientKey(body.client_key);
 
   if (body.action === "cancel") {
+    const app = queueApp(body.game);
     const ticket = ticketId(body.ticket);
-    if (ticket) await rpc("uwugames_match_cancel", { p_app: APP, p_client_key: key, p_ticket: ticket });
+    if (ticket) await rpc("uwugames_match_cancel", { p_app: app, p_client_key: key, p_ticket: ticket });
     return { status: "cancelled" };
   }
   if (body.action !== undefined && body.action !== "poll") throw new HttpError(400, "bad_action");
 
+  const app = queueApp(body.game);
   const ticket = ticketId(body.ticket);
   const size = matchSize(body.size);
   const code = pairingCode(body.code);
@@ -91,7 +104,7 @@ export default endpoint("POST", async ({ body }) => {
   }
 
   return rpc("uwugames_match_poll", {
-    p_app: APP,
+    p_app: app,
     p_client_key: key,
     p_ticket: ticket,
     p_size: size,
