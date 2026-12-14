@@ -264,6 +264,32 @@
         </button>
     </section>
 
+    <!-- Live chat in a party or an online match: peer to peer, never stored. -->
+    <button id="chatBtn" class="round-btn chat-btn hidden" type="button" aria-label="Chat" title="Chat" aria-controls="chatPanel" aria-expanded="false">
+        <span data-icon="chat"></span><span id="chatBadge" class="chat-badge hidden" aria-label="Unread messages">0</span>
+    </button>
+    <section id="chatPanel" class="chat-panel glass hidden" aria-label="Chat">
+        <div class="chat-head">
+            <h2 class="chat-title">Chat</h2>
+            <button id="chatCloseBtn" class="icon-btn small" type="button" aria-label="Close chat"><span data-icon="close"></span></button>
+        </div>
+        <ol id="chatLog" class="chat-log" role="log" aria-live="polite" aria-label="Messages"></ol>
+        <div id="chatPeopleWrap" class="chat-people-wrap hidden">
+            <details class="chat-people-box">
+                <summary>People</summary>
+                <ul id="chatPeople" class="chat-people"></ul>
+            </details>
+        </div>
+        <div id="chatQuick" class="chat-quick" role="group" aria-label="Quick messages"></div>
+        <div class="chat-compose">
+            <label for="chatInput" class="visually-hidden">Message</label>
+            <input id="chatInput" class="field" type="text" maxlength="140" autocomplete="off" spellcheck="false" enterkeyhint="send" placeholder="Say something">
+            <span id="chatCount" class="chat-count hidden" aria-hidden="true">140</span>
+            <button id="chatSendBtn" class="btn btn-primary" type="button">Send</button>
+        </div>
+        <button id="chatOffBtn" class="chat-off" type="button">Turn chat off</button>
+    </section>
+
     <!-- Playing a friend: one device passed round, or two on one network. -->
     <section class="sheet glass hidden" id="friend" aria-labelledby="friendTitle">
         <h2 class="sheet-title" id="friendTitle">Play a friend</h2>
@@ -358,6 +384,7 @@
             <button id="newCodeBtn" class="btn btn-quiet pill hidden" type="button"><span data-icon="refresh"></span>New code</button>
             <button id="matchAgainBtn" class="btn btn-primary pill hidden" type="button"><span data-icon="refresh"></span>Search again</button>
             <button id="partyRetryBtn" class="btn btn-primary pill hidden" type="button"><span data-icon="refresh"></span>Try again</button>
+            <button id="chatLobbyBtn" class="btn btn-quiet pill hidden" type="button" aria-controls="chatPanel" aria-expanded="false"><span data-icon="chat"></span>Chat<span id="chatLobbyBadge" class="chat-badge hidden" aria-label="Unread messages">0</span></button>
             <button id="partyLeaveBtn" class="btn btn-quiet pill" type="button"><span data-icon="close"></span><span id="partyLeaveLabel">Cancel</span></button>
         </div>
     </section>
@@ -487,6 +514,13 @@
                 <span>Show the aim guides on Easy</span>
                 <span class="switch-state"></span><span class="switch" aria-hidden="true"></span>
             </button>
+
+            <p class="modal-section-label">Chat</p>
+            <button class="setting-toggle" type="button" role="switch" aria-checked="true" data-chat-switch>
+                <span>Chat in multiplayer games</span>
+                <span class="switch-state"></span><span class="switch" aria-hidden="true"></span>
+            </button>
+            <p class="mode-note">Peer to peer only: messages go between the players' devices and are never stored. Off, you see no chat and send none.</p>
 
             <p class="modal-section-label">Sound and touch</p>
             <button class="setting-toggle" type="button" role="switch" aria-checked="true" data-setting="sound">

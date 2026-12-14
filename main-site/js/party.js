@@ -45,7 +45,11 @@
 //                   also carries it in the link's metadata)
 //   host to guest   state { v, phase, match, names, seats, watchers,
 //                   settings, seed, snap }, notice { text },
-//                   full { text }, old
+//                   full { text }, old, kicked
+//   chat (js/chat.js): a guest or watcher sends chat { text }; the host
+//   cleans it, rate limits it, names it from its own list and sends every
+//   guest chat { from, name, text }, or chatSlow to the sender alone. The
+//   host removes a person with kicked, and refuses them for the session.
 //   a seat is { id, name, bot, level, bumpers, lane }; a guest finds its
 //   own by its id on the broker. A watcher is { id, name, next }, next
 //   meaning it has a seat in the next match. snap.record is left out
@@ -61,6 +65,7 @@ import { GAMES, DIFFICULTIES, cleanGame, cleanDifficulty, cleanLength, cleanCloc
 import { cleanRecord } from "./record.js";
 import { cleanSeating, spread, MAX_PLAYERS, MAX_LANES, LEVELS } from "./lanes.js";
 import { icon } from "./icons.js";
+import { createChatPanel, makeChatRelay, makeBanList, chatEnabled } from "./chat.js";
 import { MatchSearch, formatWait, MATCH_UNAVAILABLE } from "./matchmaking.js";
 import { clientKey as apiClientKey } from "./api.js";
 import { getSettings, saveSettings, saveGameSettings } from "./settings.js";
@@ -114,9 +119,21 @@ const P = {
   retriedTaken: false,
   mode: "direct", // guest: direct | relay, which attempt this is
   relayed: false, // guest: the open link goes through the relay
+  kicked: false, // guest: the host removed this device
   online: null, // an online match: { role, size, players, settings, joinUntil, retry, fill, failed }
 };
 let search = null; // the MatchSearch under way, if any
+let chat = null; // the chat panel, once the page is set up
+let chatLive = false; // chat had a connected session, to clear it when that ends
+const banned = makeBanList(); // host: people it removed, for the session
+
+// The host's side of chat: the sender's name comes from the host's own list.
+const relay = makeChatRelay({
+  nameOf: (key) => (key === "host" ? myName() : personBy(key)?.here ? personBy(key).name : null),
+  deliver: (m) => chat?.add(m),
+  broadcast: (m) => P.host?.send(m),
+  slow: (key) => (key === "host" ? chat?.slow() : P.host?.send({ type: "chatSlow" }, personBy(key)?.id)),
+});
 
 let beat = null;
 let wakeLock = null;
@@ -351,12 +368,13 @@ function seatRow(s, ctx) {
   const state = s.bot ? "Bot" : mine ? "You" : s.here === false || (!ctx.hosting && !s.bot && s.id === "") ? "Away" : "";
   const remove = edit && s.bot ? `<button class="seat-x" type="button" data-act="remove" data-key="${key}" data-focus="remove:${key}" aria-label="Remove ${name}">${icon("close")}</button>` : "";
   const out = s.here === false || (!ctx.hosting && !s.bot && s.id === "") ? " out" : "";
-  return `<li class="seat${mine ? " me" : ""}${out}"><span class="seat-name">${name}</span><span class="seat-state">${state}</span>${remove}${bits.length ? `<div class="seat-opts">${bits.join("")}</div>` : ""}</li>`;
+  const kick = ctx.hosting && !s.bot && s.key !== "host" ? `<button class="seat-x seat-kick" type="button" data-act="kick" data-key="${key}" data-focus="kick:${key}" aria-label="Remove ${name}" title="Remove ${name}">${icon("close")}</button>` : "";
+  return `<li class="seat${mine ? " me" : ""}${out}"><span class="seat-name">${name}</span><span class="seat-state">${state}</span>${kick}${remove}${bits.length ? `<div class="seat-opts">${bits.join("")}</div>` : ""}</li>`;
 }
 
 // Who is watching, with whether it is this device.
 function watchRows() {
-  if (P.role === "host") return unseated().map((p) => ({ name: p.name, next: p.role === "play", away: !p.here, mine: false }));
+  if (P.role === "host") return unseated().map((p) => ({ key: p.client, name: p.name, next: p.role === "play", away: !p.here, mine: false }));
   if (P.role === "guest") return P.watchers.map((w) => ({ name: w.name, next: w.next, away: false, mine: w.id !== "" && w.id === P.guest?.id }));
   return [];
 }
@@ -386,7 +404,7 @@ function render() {
   setHtml(
     $("watchList"),
     rows
-      .map((w) => `<li class="seat${w.mine ? " me" : ""}${w.away ? " out" : ""}"><span class="seat-name">${escapeHtml(w.name)}</span><span class="seat-state">${w.mine ? "You" : w.away ? "Away" : w.next ? "Plays next" : ""}</span></li>`)
+      .map((w) => `<li class="seat${w.mine ? " me" : ""}${w.away ? " out" : ""}"><span class="seat-name">${escapeHtml(w.name)}</span><span class="seat-state">${w.mine ? "You" : w.away ? "Away" : w.next ? "Plays next" : ""}</span>${w.key ? `<button class="seat-x seat-kick" type="button" data-act="kick" data-key="${escapeHtml(w.key)}" data-focus="kick:${escapeHtml(w.key)}" aria-label="Remove ${escapeHtml(w.name)}" title="Remove ${escapeHtml(w.name)}">${icon("close")}</button>` : ""}</li>`)
       .join(""),
   );
   show("watchBox", Boolean(P.role) && rows.length > 0);
@@ -419,8 +437,41 @@ function render() {
   $("partyStartBtn").disabled = hosting && Boolean(startBlock());
   show("newCodeBtn", hosting && P.phase !== "playing" && !P.online);
   renderOnline();
-  show("partyRetryBtn", P.role === "guest" && ["dropped", "unreachable", "error"].includes(P.status));
+  show("partyRetryBtn", P.role === "guest" && !P.kicked && ["dropped", "unreachable", "error"].includes(P.status));
+  syncChat();
   $("partyLeaveLabel").textContent = P.role ? "Leave" : "Cancel";
+}
+
+/* ---- chat ---- */
+
+// Chat is there while connected in a session, and gone when it ends.
+function syncChat() {
+  if (!chat) return;
+  const connected = P.role === "host" ? P.status === "connected" : P.role === "guest" && (P.status === "connected" || P.status === "stale");
+  if (connected) chatLive = true;
+  else if (chatLive && (!P.role || (P.role === "host" && P.status !== "connected") || (P.role === "guest" && ["error", "unreachable", "idle"].includes(P.status)))) {
+    chatLive = false;
+    chat.clear();
+    if (!P.role || P.role === "host") banned.clear();
+  }
+  chat.sync(connected);
+}
+
+// Host: remove a guest or watcher, after a confirm. They are refused for the
+// rest of the session, by broker id and by browser.
+function kickPerson(client) {
+  const p = P.role === "host" ? personBy(client) : null;
+  if (!p) return;
+  if (!confirm(`Remove ${p.name}?`)) return;
+  const id = p.id;
+  banned.add({ id, client });
+  relay.forget(client);
+  P.host.send({ type: "kicked" }, id);
+  dropPerson(id);
+  setTimeout(() => P.host?.dropPeer(id), 400);
+  broadcast();
+  render();
+  toast(`${p.name} was removed.`);
 }
 
 /* ---- wake lock: the screen stays on while connected ---- */
@@ -591,6 +642,10 @@ function onHostMessage(message, from) {
       }
       const meta = P.host.links.get(from)?.metadata;
       const client = typeof meta?.client === "string" && meta.client ? meta.client.slice(0, 32) : from;
+      if (banned.has({ id: from, client })) {
+        refuse(from, "The host removed you from the game.");
+        return;
+      }
       let p = P.people.find((x) => x.client === client);
       if (!p) {
         let role = meta?.role === "watch" ? "watch" : "play";
@@ -651,6 +706,11 @@ function onHostMessage(message, from) {
       P.people.push(p);
       broadcast();
       render();
+      break;
+    }
+    case "chat": {
+      const p = P.people.find((x) => x.id === from && x.here);
+      if (p) relay.post(p.client, message.text);
       break;
     }
     case "guide": {
@@ -902,6 +962,7 @@ async function join(input, { forceRelay = false, role = P.want } = {}) {
     return;
   }
   P.role = "guest";
+  P.kicked = false;
   P.code = code;
   P.want = role === "watch" ? "watch" : "play";
   P.mine = P.want;
@@ -1038,6 +1099,33 @@ function onGuestMessage(message) {
     render();
     return;
   }
+  if (message.type === "kicked") {
+    const guest = P.guest;
+    P.guest = null;
+    guest?.close();
+    store.remove(LAST_CODE_KEY);
+    session.remove(RELAY_KEY);
+    P.kicked = true;
+    P.status = "error";
+    P.message = "The host removed you from the game.";
+    if (P.inMatch) {
+      P.inMatch = false;
+      closeMatch();
+    }
+    chatLive = false;
+    chat?.clear();
+    sheetsParty();
+    render();
+    return;
+  }
+  if (message.type === "chat") {
+    if (chatEnabled()) chat?.add({ from: message.from, name: typeof message.name === "string" ? cleanName(message.name, "Guest") : message.name, text: message.text });
+    return;
+  }
+  if (message.type === "chatSlow") {
+    chat?.slow();
+    return;
+  }
   if (message.type === "notice") {
     if (typeof message.text === "string") toast(message.text.slice(0, 120));
     return;
@@ -1137,6 +1225,10 @@ function startBeat() {
 
 function leave() {
   clearOnline();
+  chatLive = false;
+  chat?.clear();
+  banned.clear();
+  P.kicked = false;
   if (P.role === "guest") {
     P.guest?.leave();
     store.remove(LAST_CODE_KEY);
@@ -1205,6 +1297,9 @@ function onSeatAction(el, value) {
         if (mine) mine.bumpers = on;
       }
       break;
+    case "kick":
+      kickPerson(key);
+      return;
     case "remove":
       P.bots = P.bots.filter((b) => b.key !== key);
       broadcast();
@@ -1287,6 +1382,18 @@ export function initParty({ joinCode = null, forceRelay = false } = {}) {
     const el = e.target.closest("select[data-act]");
     if (el) onSeatAction(el, el.value);
   });
+  $("watchList").addEventListener("click", (e) => {
+    const el = e.target.closest("button[data-act]");
+    if (el) onSeatAction(el);
+  });
+  chat = createChatPanel({
+    send: (text) => (P.role === "host" ? relay.post("host", text) : P.guest?.send({ type: "chat", text })),
+    self: () => (P.role === "host" ? "host" : clientId()),
+    people: () => (P.role === "host" ? P.people.filter((p) => p.here).map((p) => ({ key: p.client, name: p.name })) : []),
+    kick: (key) => kickPerson(key),
+  });
+  // The lobby has its own chat button; a match has the floating one.
+  new MutationObserver(() => chat.sync()).observe($("party"), { attributes: true, attributeFilter: ["class"] });
   $("addBotBtn").addEventListener("click", () => {
     if (P.role !== "host" || !bowling() || P.bots.length + P.people.length + 1 >= MAX_PLAYERS) return;
     P.bots.push({ key: `bot${++P.botSeq}`, level: hostSettings().difficulty });

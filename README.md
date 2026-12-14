@@ -127,6 +127,27 @@ the same size are matched: a Darts searcher never meets a Bowling one.
 - **Manual Vercel Firewall rule:** `/api/match`, keyed by IP, 120 requests per
   60 seconds, action Deny.
 
+## Live chat
+
+Every multiplayer mode (online matches and hosted or joined parties, in the
+lobby and during play) has a chat button; watchers can read and send too.
+Chat is peer to peer only: it travels over the game's own connection,
+relayed by the host, and is never sent to or stored on a server. It is gone
+when the game ends.
+
+- **Filter.** Free text up to 140 characters through the GFTV word filter
+  (`js/chat-core.js`, the same file in every uwu game), plus quick reaction
+  chips. The host cleans every message, so a modified guest cannot skip it.
+- **Rate limit.** The host allows 3 messages in 5 seconds per person; a faster
+  sender is told "Slow down a little."
+- **Mute and off.** Mute a person from the chat panel's People list (this
+  device, this session). Settings has a "Chat in multiplayer games" switch
+  (also "Turn chat off" in the panel): off, there is no chat button, nothing
+  is sent, incoming chat is dropped. The host still relays for others.
+- **Remove.** The host can remove a guest or watcher (button beside their name,
+  with a confirm). They are refused for the rest of the session, by broker id
+  and by browser, and see "The host removed you from the game."
+
 ## Before every deploy
 
 1. Bump `VERSION` in `main-site/sw.js`. Without it, returning visitors keep
@@ -139,6 +160,7 @@ node scripts/check-sw.mjs          # the worker only activates when asked
 node scripts/check-precache.mjs    # everything the app loads works offline
 node scripts/check-theme.mjs       # pre-paint script matches js/theme.js
 node scripts/check-p2p.mjs         # no TURN server or key in the built output, STUN first
+node scripts/test-chat.mjs         # chat filter, rate limit, relay and removal, without a browser
 node scripts/test-sim.mjs          # every game plays, ends, and replays to the same score
 node scripts/test-lanes.mjs        # bowling parties of 2 to 10 on 1 to 10 lanes replay and pack
 node scripts/test-verify.mjs       # the API's check on a match, without a database

@@ -38,7 +38,7 @@
 //    modules, so every game draws offline. The recordings under /sounds/
 //    are precached too; the bowstring, wind and heartbeat are synthesised.
 
-const VERSION = "uwushooty-v20";
+const VERSION = "uwushooty-v21";
 
 const SHELL = `uwushooty-shell-${VERSION}`;
 
@@ -63,6 +63,8 @@ const PRECACHE = [
   "/js/app.js",
   "/js/api.js",
   "/js/audio.js",
+  "/js/chat.js",
+  "/js/chat-core.js",
   "/js/controls.js",
   "/js/fmath.js",
   "/js/game.js",
