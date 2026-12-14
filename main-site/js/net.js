@@ -266,7 +266,7 @@ export class Host extends Connection {
       if (error?.type === "peer-unavailable") return;
       // Guests already attached do not need the broker.
       if (this.links.size > 0 && BROKER_ERRORS.has(error?.type)) return;
-      this.setStatus("error", { message: describePeerError(error) });
+      this.setStatus("error", { message: describePeerError(error), code: error?.type });
     });
   }
 
@@ -363,7 +363,7 @@ export class Guest extends Connection {
     this.peer.on("error", (error) => {
       if (this.status === "connected" && BROKER_ERRORS.has(error?.type)) return;
       this.hangUp();
-      this.setStatus("error", { message: describePeerError(error) });
+      this.setStatus("error", { message: describePeerError(error), code: error?.type });
     });
   }
 

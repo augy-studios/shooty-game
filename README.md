@@ -88,10 +88,41 @@ new file with the next number. Each file is safe to run again.
 | --- | --- |
 | `001_uwushooty_schema.sql` | Matches (the start tickets), the leaderboard and its best and total views per game, the short replay links, rate limits, and the finish, submit and prune functions. |
 | `002_uwushooty_bowling.sql` | Lets matches and leaderboard rows be Bowling, the fifth game. |
+| `003_uwugames_matchmaking.sql` | The queue for online matches, shared by every uwugames app. |
+| `004_uwushooty_match_skill.sql` | `uwushooty_match_skill`: a browser's percentile for online matches. |
 
 Every table has row level security on with no policies. Only the service
 role key, used by the Vercel functions, can read or write, and only it can
 call the functions.
+
+## Online matches
+
+"Find a match" on the Play a friend sheet pairs strangers who are searching at
+the same time, then plays over the existing peer to peer pairing (STUN, with
+the Cloudflare TURN relay as fallback). The searcher picks the match size: 2,
+or 2 to 10 in Bowling, the only game with bigger parties. Only players who
+chose the same size are matched.
+
+- **Queue.** One table shared by every uwugames app (`uwugames_matchmaking`),
+  used through `POST /api/match` (`api/match.js`, app name `shooty`) and
+  `js/matchmaking.js`, which polls about every two seconds.
+- **Skill first, then anyone.** Skill is this browser's percentile (0 to 1)
+  among everyone with a leaderboard match, worked out on the server from the
+  matches this browser started (`api/_lib/skill.js`, SQL function
+  `uwushooty_match_skill`): the mean of its three best scores in a game, its
+  best percentile over the games it has played. No history is unrated and
+  counts as 0.5. The window starts at plus or minus 0.1 and widens to anyone
+  after 30 seconds.
+- **Host.** The longest waiting player hosts, with their code and options;
+  the others join that code and see the host's options on "Match found". The
+  match starts when everyone is in, or after 30 seconds with at least two. A
+  guest retries a host that is not on the broker yet for about 20 seconds.
+- Online matches are not added to the leaderboard, like any match with a friend.
+- **Migrations:** `003_uwugames_matchmaking.sql` (shared, already applied to the
+  live database, safe to run again) and `004_uwushooty_match_skill.sql`. Until
+  004 is applied everyone searches unrated.
+- **Manual Vercel Firewall rule:** `/api/match`, keyed by IP, 120 requests per
+  60 seconds, action Deny.
 
 ## Before every deploy
 

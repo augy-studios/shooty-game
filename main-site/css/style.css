@@ -736,6 +736,9 @@ body {
 }
 .net-status.error { color: var(--error); }
 .party-settings { color: var(--muted); }
+.match-size { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.match-found { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.match-players { list-style: none; width: 100%; display: flex; flex-direction: column; gap: 4px; }
 .seat-list {
   list-style: none;
   width: 100%;

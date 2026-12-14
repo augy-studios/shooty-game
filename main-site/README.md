@@ -27,6 +27,7 @@ the browser and the server always agree on a match.
 
 | File | What it does |
 | --- | --- |
+| `matchmaking.js` | Finding an online match: polls `/api/match`, then hands over to `party.js`. |
 | `fmath.js` | Sine, cosine and arctangent built from exactly rounded operations, so every engine agrees. |
 | `seed.js` | Seeds, and the random numbers a match draws from. |
 | `rules.js` | The settings (difficulty, length, shot clock, mode), the timing every turn shares, the nerves, and scoring. |
@@ -303,6 +304,35 @@ Cloudflare carries the encrypted traffic and sees both devices' IP
 addresses and how much passes, never the match; the host then sees a
 Cloudflare address, not the guest's. The privacy policy should say so.
 
+## Online matches
+
+"Find a match" on the Play a friend sheet pairs strangers who are searching at
+the same time, then plays over the existing peer to peer pairing (STUN, with
+the Cloudflare TURN relay as fallback). The searcher picks the match size: 2,
+or 2 to 10 in Bowling, the only game with bigger parties. Only players who
+chose the same size are matched.
+
+- **Queue.** One table shared by every uwugames app (`uwugames_matchmaking`),
+  used through `POST /api/match` (`api/match.js`, app name `shooty`) and
+  `js/matchmaking.js`, which polls about every two seconds.
+- **Skill first, then anyone.** Skill is this browser's percentile (0 to 1)
+  among everyone with a leaderboard match, worked out on the server from the
+  matches this browser started (`api/_lib/skill.js`, SQL function
+  `uwushooty_match_skill`): the mean of its three best scores in a game, its
+  best percentile over the games it has played. No history is unrated and
+  counts as 0.5. The window starts at plus or minus 0.1 and widens to anyone
+  after 30 seconds.
+- **Host.** The longest waiting player hosts, with their code and options;
+  the others join that code and see the host's options on "Match found". The
+  match starts when everyone is in, or after 30 seconds with at least two. A
+  guest retries a host that is not on the broker yet for about 20 seconds.
+- Online matches are not added to the leaderboard, like any match with a friend.
+- **Migrations:** `003_uwugames_matchmaking.sql` (shared, already applied to the
+  live database, safe to run again) and `004_uwushooty_match_skill.sql`. Until
+  004 is applied everyone searches unrated.
+- **Manual Vercel Firewall rule:** `/api/match`, keyed by IP, 120 requests per
+  60 seconds, action Deny.
+
 ## Settings
 
 Kept in this browser, after MRT Station Guesser's:
@@ -349,6 +379,7 @@ anything in this directory.
 | `POST /api/game/submit` | `game_id, client_key, name, record` | `name, score, result, elapsed_ms, rank, best_score, total, matches, total_rank` |
 | `POST /api/leaderboard/name` | `name` | `name`, cleaned, or a `400` saying why not |
 | `GET /api/leaderboard` | `?game=archery\|darts\|hoops\|kicks\|bowling&board=best\|total` | `game, board, entries`, cached 30 s |
+| `POST /api/match` | `action: poll\|cancel, client_key, ticket?, size, code, name?, settings?` | `status: waiting\|matched\|expired`, and for a match its `role, code, players, settings`. Never cached |
 | `POST /api/turn` | `{}`, from this site only | `iceServers, ttl`: Cloudflare TURN credentials for 4 hours. `403` from another site, `503` off or not configured, `502` Cloudflare failed. Never cached |
 | `POST /api/replay/create` | `game_id, client_key, name?`, or `record, name?, played_at?` | `id`, for `/r/<id>` |
 | `GET /api/replay` | `?id=` | `record, name, verified, created_at, played_at`, cached a day |

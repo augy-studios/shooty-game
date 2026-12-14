@@ -283,6 +283,21 @@
             </div>
             <button id="localStartBtn" class="btn btn-primary pill start-btn" type="submit"><span data-icon="play"></span>Start</button>
         </form>
+        <div class="join" id="matchBox">
+            <p class="field-label"><span data-icon="users" class="inline-icon"></span>Online, with other players</p>
+            <div id="matchIdle">
+                <div class="match-size hidden" id="matchSizeRow">
+                    <label for="matchSize" class="field-label">Players in the match</label>
+                    <select id="matchSize" class="field" aria-label="Players in the match"></select>
+                </div>
+                <button id="matchBtn" class="btn btn-primary pill" type="button"><span data-icon="users"></span>Find a match</button>
+            </div>
+            <div id="matchSearching" class="hidden">
+                <p id="matchStatus" class="net-status" role="status" aria-live="polite">Searching for players&hellip; 0:00</p>
+                <p id="matchError" class="net-status error hidden" role="alert"></p>
+                <button id="matchCancelBtn" class="btn btn-quiet pill" type="button"><span data-icon="close"></span>Cancel</button>
+            </div>
+        </div>
         <div class="join">
             <p class="field-label"><span data-icon="wifi" class="inline-icon"></span>On other devices on the same network</p>
             <button id="hostBtn" class="btn btn-primary pill" type="button"><span data-icon="wifi"></span>Host a match</button>
@@ -296,13 +311,20 @@
                 </div>
             </form>
         </div>
-        <p class="field-note">Matches with a friend are not added to the leaderboard. In Kicks, the computer keeps goal for both of you. In Bowling, each of you picks your own gutter guide, and a party on other devices can hold up to ten players on up to ten lanes, with bots. Anyone else can join to watch, in any game.</p>
+        <p class="field-note">Find a match pairs you with other players who are searching too. Matches with a friend, found online or not, are not added to the leaderboard. In Kicks, the computer keeps goal for both of you. In Bowling, each of you picks your own gutter guide, and a party on other devices can hold up to ten players on up to ten lanes, with bots. Anyone else can join to watch, in any game.</p>
         <button id="friendBackBtn" class="btn btn-quiet pill" type="button"><span data-icon="back"></span>Back</button>
     </section>
 
     <!-- A match on the same network, before it starts. -->
     <section class="sheet glass hidden" id="party" aria-labelledby="partyTitle">
         <h2 class="sheet-title" id="partyTitle">Play on this network</h2>
+
+        <div id="matchFound" class="match-found hidden">
+            <h3 class="lane-title">Match found</h3>
+            <p class="seat-chip" id="matchTag">Online match</p>
+            <ol id="matchPlayers" class="match-players" aria-label="Players in this match"></ol>
+            <p id="matchOptions" class="field-note"></p>
+        </div>
 
         <div id="partyHost" class="party-view hidden">
             <p class="sheet-lead">On the other devices, open this site and enter the code, scan it, or open the link.</p>
@@ -334,6 +356,7 @@
             <button id="partyStartBtn" class="btn btn-primary pill hidden" type="button"><span data-icon="play"></span>Start the match</button>
             <button id="roleBtn" class="btn btn-quiet pill hidden" type="button"><span data-icon="users"></span><span id="roleLabel">Sit out and watch</span></button>
             <button id="newCodeBtn" class="btn btn-quiet pill hidden" type="button"><span data-icon="refresh"></span>New code</button>
+            <button id="matchAgainBtn" class="btn btn-primary pill hidden" type="button"><span data-icon="refresh"></span>Search again</button>
             <button id="partyRetryBtn" class="btn btn-primary pill hidden" type="button"><span data-icon="refresh"></span>Try again</button>
             <button id="partyLeaveBtn" class="btn btn-quiet pill" type="button"><span data-icon="close"></span><span id="partyLeaveLabel">Cancel</span></button>
         </div>
