@@ -26,6 +26,7 @@ import { play, twang, heartbeat, setWind, setRain, setRoll, thunder, unlockAudio
 import { marks, BALL_R } from "./sim-bowling.js";
 import { pathAt } from "./physics.js";
 import { thunderBetween } from "./weather.js";
+import { createLateSeats } from "./late-seats.js";
 
 const BEST_KEY = "uwushooty.best";
 // How long a ticket may take before the match starts unscored.
@@ -337,6 +338,7 @@ export async function startMatch({ mode = "bot", names = null, seed = null, sett
   S.keepPreview = null;
   S.submitted = false;
   S.finishing = null;
+  stopLateSeats();
   S.shared = null;
   S.remoteLive = null;
   S.screen = "playing";
@@ -360,6 +362,7 @@ export function startNetworkMatch({ seed, settings, names, me, hooks, ticket = n
 }
 
 function leaveMatch() {
+  stopLateSeats();
   const going = S.lanes ? !lanesOver(S.lanes) : S.match && !S.match.over;
   if (S.screen === "playing" && S.match && going && S.party) S.party.leave?.();
   S.lanes = null;
@@ -378,6 +381,7 @@ function leaveMatch() {
 // Leaves the match or its result without telling the party: the party stays
 // connected and js/party.js shows its lobby again.
 export function closeMatch() {
+  stopLateSeats();
   S.controls?.cancel();
   replay.clear();
   S.screen = "lobby";
@@ -1475,6 +1479,13 @@ function scorable() {
   return S.match?.settings.mode === "bot" && S.match.over?.by === "done";
 }
 
+// A late ranked ticket's resend ends with the match screen (js/late-seats.js).
+function stopLateSeats() {
+  S.late?.stop();
+  S.late = null;
+  if (S.party) S.party.lateTicket = null;
+}
+
 function endMatch() {
   const state = S.match;
   S.screen = "result";
@@ -1486,7 +1497,23 @@ function endMatch() {
   // the match, and its map of seats binds each guest's result. A guest's own
   // ticket is used only when it submits.
   if (S.ticket && !S.ticket.race) S.finishing = api.finish(S.ticket.id, S.record).catch(() => null);
-  else if (S.ticket && S.party?.role === "host") S.finishing = api.finish(S.ticket.id, S.record, S.party.seatTickets?.()).catch(() => null);
+  else if (S.ticket && S.party?.role === "host") {
+    const record = JSON.parse(JSON.stringify(S.record)); // as reported: a late ticket's report must match it exactly
+    const seats = S.party.seatTickets?.() ?? {};
+    const party = S.party;
+    S.finishing = api.finish(S.ticket.id, record, seats).then(
+      (out) => {
+        // Only while this match is still on screen.
+        if (S.party === party && S.screen === "result" && party.lateTicket !== undefined) {
+          stopLateSeats();
+          S.late = createLateSeats({ id: S.ticket.id, record, seats, seatTickets: () => party.seatTickets?.(), send: (id, rec, map) => api.finish(id, rec, map) });
+          party.lateTicket = () => S.late?.ticket();
+        }
+        return out;
+      },
+      () => null,
+    );
+  }
   S.party?.ended?.();
   S.playedAt = Date.now();
   if (S.lanes) {
@@ -1690,7 +1717,7 @@ async function submit(name) {
         out = await api.submit(S.ticket.id, S.record, name);
         break;
       } catch (err) {
-        if (err.code !== "host_pending" || tries >= 5) throw err;
+        if (err.code !== "host_pending" || tries >= 10) throw err;
         msg.textContent = "Waiting for the host's device...";
         await new Promise((r) => setTimeout(r, 2000));
       }
@@ -1763,6 +1790,7 @@ export async function openShared({ record, state, lanes = null, name = null, ver
   }
   S.world = world;
   S.controls = createControls(S.game, world);
+  stopLateSeats();
   S.party = null;
   S.watcher = false;
   S.record = record;
@@ -1994,6 +2022,7 @@ export function initGame({ onFriend }) {
   $("rpShot").addEventListener("click", takeShot);
   $("playFriendBtn").addEventListener("click", () => onFriend(S.game));
   $("backBtn").addEventListener("click", () => {
+    stopLateSeats();
     if (S.party) S.party.leave?.();
     showSetup(S.game);
   });
@@ -2015,6 +2044,7 @@ export function initGame({ onFriend }) {
     }
     // In a party, anyone's "Play again" goes back to the party lobby.
     if (S.party) {
+      stopLateSeats();
       S.party.again?.();
       return;
     }

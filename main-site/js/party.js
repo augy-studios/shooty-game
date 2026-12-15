@@ -48,7 +48,8 @@
 //                   full { text }, old, kicked
 //   ranked online matches: a guest sends the host ticket { id }, its own
 //   ranked ticket id, privately; the host keeps it and never passes it on.
-//   At the end the host reports the match with a map of seat to ticket id.
+//   At the end the host reports the match with a map of seat to ticket id;
+//   a ticket that comes after the report is sent in one more (js/late-seats.js).
 //   chat (js/chat.js): a guest or watcher sends chat { text }; the host
 //   cleans it, rate limits it, names it from its own list and sends every
 //   guest chat { from, name, text }, or chatSlow to the sender alone. The
@@ -775,7 +776,10 @@ function onHostMessage(message, from) {
     case "ticket": {
       // A guest's ranked ticket, for the host's report. Kept here, never sent on.
       const p = P.people.find((x) => x.id === from && x.here);
-      if (p && typeof message.id === "string" && RACE_ID.test(message.id)) p.ticket = message.id;
+      if (p && typeof message.id === "string" && RACE_ID.test(message.id)) {
+        p.ticket = message.id;
+        hostHooks.lateTicket?.(); // after the host's report: one more, with this seat (js/late-seats.js)
+      }
       break;
     }
     case "guide": {
@@ -903,6 +907,7 @@ function toLobby() {
   closeMatch();
   P.phase = "lobby";
   P.frozen = null;
+  hostHooks.lateTicket = null;
   P.people = P.people.filter((p) => p.here);
   P.sent.clear();
   sheetsParty();
@@ -919,6 +924,9 @@ const hostHooks = {
     broadcast();
   },
   again: () => toLobby(),
+  // Set by js/game.js while a ranked match's end is on screen, after the
+  // host's report went through; a ticket that arrives then is sent on.
+  lateTicket: null,
   // Ranked online match: seat -> ticket id of each guest who told us theirs.
   seatTickets() {
     const out = {};

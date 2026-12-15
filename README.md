@@ -167,8 +167,13 @@ boards. Matches on one device, and watching, are never ranked.
   and precision checks look at that seat's own shots in the host's record.
   The host's own submit is its own record, seat 0.
 - **If the host has not reported yet,** or the guest's seat is not bound yet, a
-  guest's submit answers `host_pending`; the page asks again for about ten
+  guest's submit answers `host_pending`; the page asks again for about twenty
   seconds.
+- **A late ticket still gets a seat.** If a guest's ticket reaches the host after
+  its report, the host reports again (`js/late-seats.js`) with the same record and
+  the full map plus the new seat, once per late ticket or batch (about 1.5 s
+  debounce), never for a watcher or bot, until the host leaves the match screen;
+  a failed resend is only logged.
 - **A guest's own record** may still be sent. It is compared with the host's,
   ignoring display names, but a difference never blocks the result: it is
   logged and the reply carries `record_differs: true`, for debugging.

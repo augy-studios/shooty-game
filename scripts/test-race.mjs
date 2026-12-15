@@ -33,6 +33,7 @@ const start = (await load("api/game/start.js")).default;
 const finish = (await load("api/game/finish.js")).default;
 const submit = (await load("api/game/submit.js")).default;
 const board = (await load("api/leaderboard/index.js")).default;
+const { createLateSeats } = await load("js/late-seats.js");
 const { cleanSeatMap, guestSeat, recordDiffers, canon, RACE_FRESH_MS } = await load("api/_lib/race.js");
 const { newMatch, advance, feed } = await load("js/sim.js");
 const { newLanes, feedLane, cleanSeating, spread, LEVELS } = await load("js/lanes.js");
@@ -384,6 +385,68 @@ let host = null;
   const out = await sub("a", g2.game_id, altered);
   check("a guest's altered record is still scored from the host's, seat 1", out.status === 200 && out.json.seat === 1 && out.json.record_differs === true);
   check("the other guest has seat 2", (await sub("b", g3.game_id, rec2)).json?.seat === 2);
+}
+
+/* ---- a late ticket: the host reports again (js/late-seats.js) ---- */
+{
+  games = [];
+  online = [];
+  const o = await open("bowling", 3, { ...SETTINGS, game: "bowling" });
+  const hostId = o.json.game_id;
+  const A = (await joinRace("a", o.json.race_id)).json;
+  const B = (await joinRace("b", o.json.race_id)).json;
+  old();
+  const rec = playBowling(o.json.seed, 3, 0, 1);
+  // The host's side: seat 1 told its ticket before the end, seat 2 after.
+  const told = { 1: A.game_id };
+  const calls = [];
+  const warns = [];
+  const timers = [];
+  const send = async (id, record, map) => {
+    calls.push({ record, map });
+    const out = await fin("host", id, record, map);
+    if (out.status !== 200) throw Object.assign(new Error("finish"), { code: out.json?.error });
+  };
+  const mk = (extra = {}) => createLateSeats({ id: hostId, record: rec, seats: { 1: A.game_id }, seatTickets: () => ({ ...told }), send, warn: (...a) => warns.push(a), setTimer: (f) => timers.push(f) - 1, clearTimer: (t) => { if (t !== null) timers[t] = null; }, ...extra });
+  check("the host's first report binds seat 1", (await fin("host", hostId, rec, { 1: A.game_id })).status === 200 && games.find((g) => g.id === A.game_id).race_seat === 1);
+  check("before a late ticket, seat 2 waits", (await sub("b", B.game_id, rec)).json?.error === "host_pending");
+
+  const late = mk();
+  check("a ticket for an already-bound seat triggers no resend", late.ticket() === false && timers.length === 0 && calls.length === 0);
+  told[1] = randomUUID(); // the same seat naming another ticket: still nothing
+  check("a bound seat naming another ticket triggers no resend", late.ticket() === false && calls.length === 0);
+  told[1] = A.game_id;
+  told[2] = B.game_id;
+  check("a late ticket starts the debounce", late.ticket() === true && timers.length === 1);
+  late.ticket(); // a batch: the timer restarts, one call
+  check("a second late ticket restarts the delay", timers.length === 2 && timers[0] === null);
+  timers[1]();
+  await late.settled();
+  check("one resend, with the same record and the full map", calls.length === 1 && calls[0].record === rec && JSON.stringify(calls[0].map) === JSON.stringify({ 1: A.game_id, 2: B.game_id }));
+  check("the late seat is now bound, the first unchanged", games.find((g) => g.id === B.game_id).race_seat === 2 && games.find((g) => g.id === A.game_id).race_seat === 1);
+  check("the late guest is scored for its seat", (await sub("b", B.game_id, rec)).json?.seat === 2);
+  check("it is not resent again for a seat already reported", late.ticket() === false);
+
+  // A resend never changes a bound seat: the server refuses a different seat for a bound ticket.
+  const swap = await fin("host", hostId, rec, { 1: B.game_id, 2: A.game_id });
+  check("a resend can't change a bound seat", swap.json?.error === "seat_taken" && games.find((g) => g.id === A.game_id).race_seat === 1 && games.find((g) => g.id === B.game_id).race_seat === 2);
+  check("a resend with another record is a mismatch", (await fin("host", hostId, playBowling(o.json.seed, 3, 0, 1), { 1: A.game_id, 2: B.game_id })).json?.error === "mismatch");
+
+  // A failed resend is logged once and not retried; stop ends it.
+  told[1] = A.game_id;
+  const bad = createLateSeats({ id: hostId, record: rec, seats: { 1: A.game_id }, seatTickets: () => ({ 1: A.game_id, 2: B.game_id, 3: randomUUID() }), send, warn: (...a) => warns.push(a), setTimer: (f) => timers.push(f) - 1, clearTimer: () => {} });
+  const before = calls.length;
+  const timersBefore = timers.length;
+  bad.ticket();
+  timers[timers.length - 1]();
+  await bad.settled();
+  check("a failed resend is logged, once, and not retried", calls.length === before + 1 && warns.length === 1 && timers.length === timersBefore + 1);
+  const stopped = mk();
+  told[1] = A.game_id;
+  stopped.ticket();
+  stopped.stop();
+  const n = timers.length;
+  check("after stop, nothing is resent", stopped.ticket() === false && timers.length === n && calls.length === before + 1);
 }
 
 /* ---- the Online board is its own ---- */
