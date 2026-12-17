@@ -114,3 +114,14 @@ if (failed) {
   process.exit(1);
 }
 console.log("match ok: games, sizes 2 to 10, codes, tickets, settings and names checked; skill falls back to unrated.");
+
+// A hosted game's reload record.
+{
+  const { packReload, readReload, RELOAD_MAX_AGE_MS } = await import(pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), "..", "main-site", "js", "matchmaking.js")).href);
+  const okCode = (c) => /^[A-Z0-9]{6}$/.test(c);
+  const t0 = 1_000_000;
+  if (readReload(packReload("ABC123", t0), okCode, t0 + 1000) !== "ABC123") throw new Error("fresh reload record not read");
+  if (readReload(packReload("ABC123", t0), okCode, t0 + RELOAD_MAX_AGE_MS + 1) !== null) throw new Error("stale reload record read");
+  if (readReload("{", okCode, t0) !== null || readReload(packReload("no", t0), okCode, t0) !== null || readReload(null, okCode, t0) !== null) throw new Error("bad reload record read");
+  console.log("reload record ok");
+}

@@ -71,7 +71,7 @@ import { cleanSeating, spread, MAX_PLAYERS, MAX_LANES, LEVELS } from "./lanes.js
 import { icon } from "./icons.js";
 import { createChatPanel, makeChatRelay, makeBanList, loadBannedPids, saveBannedPids, chatEnabled } from "./chat.js";
 import { getPlayerId, validPlayerId } from "./player-id.js";
-import { MatchSearch, formatWait, MATCH_UNAVAILABLE, parseResume, serialiseResume } from "./matchmaking.js";
+import { MatchSearch, formatWait, MATCH_UNAVAILABLE, parseResume, serialiseResume, packReload, readReload } from "./matchmaking.js";
 import { api, clientKey as apiClientKey } from "./api.js";
 import { getSettings, saveSettings, saveGameSettings } from "./settings.js";
 import { copyText, escapeHtml, store } from "./ui.js";
@@ -80,13 +80,14 @@ import { startMatch, startNetworkMatch, remoteShot, remoteLive, snapshot, applyS
 const HOST_CODE_KEY = "uwushooty.hostCode";
 const LAST_CODE_KEY = "uwushooty.lastCode";
 const CLIENT_KEY = "uwushooty.client"; // sessionStorage: this tab, so a reload takes its seat back
+const RELOAD_KEY = "uwushooty.hostReload"; // sessionStorage: this tab's hosted code, to host it again after a reload
 const MATCH_KEY = "uwushooty.onlineMatch"; // sessionStorage: this tab's online match, to reopen it after a reload
 const RELAY_KEY = "uwushooty.relayCode"; // sessionStorage: the code that last needed the relay
 const STALE_MS = 2000;
 const HOST_SILENT_MS = 6000; // no state this long: the host is gone
 const REJOIN_DELAYS = [1500, 3000, 5000]; // then every 5 s
 const REJOIN_FOR_MS = 120000;
-const TAKEN_TRIES = 5; // a reloaded host asking for its old code again
+const TAKEN_TRIES = 10; // a reloaded host asking for its old code again
 const TAKEN_RETRY_MS = 2000;
 const PREFETCH_AFTER_MS = 5000;
 const MAX_WATCHERS = 10;
@@ -825,6 +826,7 @@ function onHostMessage(message, from) {
 
 function newCode() {
   if (P.online) return;
+  session.remove(RELOAD_KEY);
   stopHosting();
   P.people = [];
   resetBans();
@@ -1130,6 +1132,15 @@ function resumeMatch(m) {
   if (m.role === "host") startHosting(m.code);
   else join(m.code, { role: "play" });
   render();
+}
+
+// A reload while hosting: host the same code again, no tap needed.
+function reopenHosting(code) {
+  session.remove(RELOAD_KEY);
+  if (store.get(HOST_CODE_KEY) !== code) store.set(HOST_CODE_KEY, code);
+  sheetsParty();
+  startHosting();
+  toast(`Reopened your game. Players can rejoin with code ${code}.`);
 }
 
 /* ---- joining ---- */
@@ -1516,6 +1527,7 @@ function startBeat() {
 /* ---- leaving ---- */
 
 function leave() {
+  session.remove(RELOAD_KEY);
   clearOnline();
   chatLive = false;
   chat?.clear();
@@ -1745,7 +1757,9 @@ export function initParty({ joinCode = null, forceRelay = false } = {}) {
 
   // A reload or close: tell the guests, who then keep asking for this code.
   window.addEventListener("pagehide", (e) => {
-    if (P.role === "host" && !e.persisted) P.host?.send({ type: "host-reload" });
+    if (P.role !== "host" || e.persisted) return;
+    if (!P.online && (P.host?.links.size || P.phase === "playing")) session.set(RELOAD_KEY, packReload(P.code));
+    P.host?.send({ type: "host-reload" });
   });
 
   // Back from the background with a channel that died meanwhile.
@@ -1770,6 +1784,8 @@ export function initParty({ joinCode = null, forceRelay = false } = {}) {
     join(initial, { forceRelay });
   } else if (resume) {
     resumeMatch(resume);
+  } else if (readReload(session.get(RELOAD_KEY), isValidCode)) {
+    reopenHosting(readReload(session.get(RELOAD_KEY), isValidCode));
   } else {
     forgetMatch(); // stale or damaged
     if (normaliseCode(remembered)) $("joinInput").value = normaliseCode(remembered);

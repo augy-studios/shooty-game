@@ -205,3 +205,25 @@ export function parseResume(raw, games, now = Date.now()) {
 export function serialiseResume({ role, code, game, size, players, settings }, now = Date.now()) {
   return JSON.stringify({ role, code, game, size, players, settings, at: now });
 }
+
+/* ---- reopening a hosted game after a reload ---- */
+
+// A host that reloads saves its code for this long, in this tab only.
+export const RELOAD_MAX_AGE_MS = 15 * 60 * 1000;
+
+export function packReload(code, now = Date.now()) {
+  return JSON.stringify({ code, at: now });
+}
+
+// The saved code, or null when missing, malformed or stale.
+export function readReload(text, isValidCode, now = Date.now()) {
+  let v;
+  try {
+    v = JSON.parse(text ?? "null");
+  } catch {
+    return null;
+  }
+  if (!v || typeof v !== "object" || typeof v.code !== "string" || !isValidCode(v.code)) return null;
+  if (!Number.isFinite(v.at) || now - v.at > RELOAD_MAX_AGE_MS || v.at > now + 60000) return null;
+  return v.code;
+}
