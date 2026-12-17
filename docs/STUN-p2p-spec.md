@@ -158,10 +158,16 @@ is still live. The UI should say what to do next, not describe the other device.
 
 - `new Peer(prefix + code, options)`. On `open`, status `waiting`. On
   `connection`, bind the link.
-- **Single-guest apps: a newcomer replaces the incumbent.** Remove the old link
-  from your records *before* closing it, so its close handler sees a link that is
-  no longer current and stays quiet. In PeerJS 1.5.x `DataConnection.close()`
-  emits `close` synchronously, so the order matters.
+- **Single-guest apps: the seat belongs to the guest's stable player id.** The
+  guest sends it as `pid` in `hello` (and in the `connect` metadata). A newcomer
+  with the seated `pid` replaces the old link, which is a reconnect or reload.
+  Any other newcomer, including one with no `pid`, gets `{ type: "full" }` and a
+  flushed close, and the seated guest is left alone, even while that guest's
+  link is down. Before a game has started and with nobody connected, first come
+  first served. Remove the old link from your records *before* closing it, so
+  its close handler sees a link that is no longer current and stays quiet. In
+  PeerJS 1.5.x `DataConnection.close()` emits `close` synchronously, so the
+  order matters. A guest that receives `full` stops reconnecting.
 - **Multi-guest apps: cap the number of seats.** Tell a guest over the cap that
   the session is full, then close their link. Guests get a fresh random peer id
   on every reconnect, so if a guest should keep their seat across a reload, have
@@ -791,7 +797,7 @@ document.addEventListener("visibilitychange", () => {
       `unavailable-id`; a guest can rejoin.
 - [ ] Guest leaves on purpose: the host moves to a new code, and the old code
       now gets "Nobody is hosting with that code".
-- [ ] Single-guest mode, second guest joins: the first is replaced and the code
+- [ ] Single-guest mode, a second device with another player id joins: it gets `full` and the first stays seated; the same player id replaces its own old link and the code
       is not retired.
 - [ ] Phone locked for a minute, then unlocked: the session reconnects or offers
       Reconnect with the code filled in.
