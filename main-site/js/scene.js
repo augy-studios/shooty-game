@@ -381,6 +381,7 @@ export const world = () => current;
 // scissor and target as it found them, and is skipped while capture() is
 // drawing a picture. The other worlds have none.
 let capturing = false;
+// True when it drew.
 export function render(info) {
   if (!renderer || !current) return;
   // A match for another game while its world is still loading.
@@ -404,7 +405,7 @@ export function render(info) {
     // A world can turn the glow up for a moment: lightning.
     p.bloom.strength = BLOOM.strength * (current.bloomBoost?.() ?? 1);
     p.composer.render(info.dt ? info.dt / 1000 : undefined);
-    return;
+    return true;
   }
   renderer.autoClear = true;
   renderer.render(current.scene, current.camera);
@@ -414,6 +415,7 @@ export function render(info) {
     renderer.clearDepth();
     renderer.render(current.overlay.scene, current.overlay.camera);
   }
+  return true;
 }
 
 // A picture of the current world at `info`, drawn at up to `long` pixels

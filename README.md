@@ -37,7 +37,8 @@ main-site/       the site Vercel deploys, including api/
 
 `docs/` holds `uwuapps-theme.md` and `uwuapps-retrofit-time-mode.md` (the
 theme, with time-based mode), `update-bar-spec.md` (the update prompt),
-`edge-tray-spec.md` (the tray of buttons top right) and
+`edge-tray-spec.md` (the tray of buttons top right),
+`liquid-glass-spec.md` (the glass over the game) and
 `STUN-p2p-spec.md` (two devices on one network) with
 `CFTURN-p2p-spec.md` (its Cloudflare TURN relay fallback).
 `main-site/README.md` covers the app itself.

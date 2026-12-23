@@ -27,6 +27,7 @@ import { marks, BALL_R } from "./sim-bowling.js";
 import { pathAt } from "./physics.js";
 import { thunderBetween } from "./weather.js";
 import { createLateSeats } from "./late-seats.js";
+import { initGlass } from "./glass.js";
 
 const BEST_KEY = "uwushooty.best";
 // How long a ticket may take before the match starts unscored.
@@ -1170,6 +1171,8 @@ function setView(l) {
   if (replay.lanes) replay.setView(l);
 }
 
+let glass = null;
+
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(100, Math.max(0, now - (S.lastFrame || now)));
@@ -1202,7 +1205,8 @@ function frame(now) {
     setInk(false);
     showStrip(false);
     setRain(0);
-    if (S.world) render({ state: null, t: now, turn: null, phase: "over", since: 0, aim: null });
+    // The glass copies the picture in the same task as it is drawn.
+    if (S.world && render({ state: null, t: now, turn: null, phase: "over", since: 0, aim: null })) glass?.frame(now);
     return;
   }
 
@@ -1273,7 +1277,7 @@ function frame(now) {
   // A picture asked for: drawn at 4K and copied first, then the frame is
   // drawn over it as usual, which is all that reaches the screen.
   if (S.shotWanted && (S.screen === "result" || S.screen === "shared")) captureShot(info);
-  render(info);
+  if (render(info)) glass?.frame(now);
   inkCtx.clearRect(0, 0, ink.width, ink.height);
   // Hidden when it has nothing on it, which also makes sure the cleared
   // canvas never lingers on screen.
@@ -1959,6 +1963,7 @@ function bindSetup() {
 
 export function initGame({ onFriend }) {
   if (!initStage($("stage"))) show("noWebgl", true);
+  glass = initGlass($("stage"));
   setQuality(getSettings().quality);
   setMode(getStoredMode());
   document.addEventListener("uwu:modechange", () => setMode(getStoredMode()));

@@ -38,7 +38,7 @@
 //    modules, so every game draws offline. The recordings under /sounds/
 //    are precached too; the bowstring, wind and heartbeat are synthesised.
 
-const VERSION = "uwushooty-v27";
+const VERSION = "uwushooty-v28";
 
 const SHELL = `uwushooty-shell-${VERSION}`;
 
@@ -57,6 +57,7 @@ const FONT_CSS = "https://fonts.googleapis.com/css2?family=Jua&display=swap";
 const PRECACHE = [
   "/",
 
+  "/css/liquid-glass.css",
   "/css/theme.css",
   "/css/style.css",
 
@@ -88,6 +89,9 @@ const PRECACHE = [
   "/js/scene-bowling.js",
   "/js/scene-props.js",
   "/js/godrays.js",
+  "/js/glass.js",
+  "/js/glass-page.js",
+  "/js/liquid-glass.js",
   "/js/scene-weather.js",
   "/js/seed.js",
   "/js/settings.js",
