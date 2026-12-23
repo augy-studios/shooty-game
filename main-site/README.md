@@ -54,7 +54,7 @@ the browser and the server always agree on a match.
 | `audio.js` | Every sound: the recordings, and the synthesised bowstring, wind and heartbeat. |
 | `tray.js` | The Edge Tray (`docs/edge-tray-spec.md`). |
 | `api.js`, `leaderboard.js`, `settings.js` | The API client, and the leaderboard and settings windows, after MRT Station Guesser's. |
-| `glass.js`, `liquid-glass.js`, `glass-page.js` | Liquid glass, below. |
+| `glass.js`, `liquid-glass.js`, `glass-page.js`, `glass-blobs.js` | Liquid glass, below. |
 | `theme.js`, `icons.js`, `ui.js`, `update-bar.js`, `app.js` | Theme, inline SVG icons, modal and storage helpers, the update bar, and boot. |
 
 ## Liquid glass
@@ -64,7 +64,7 @@ dialogs are liquid glass over the game's canvas, to
 `docs/liquid-glass-spec.md` at the repo root. The chat button and panel,
 toasts and the update bar lie over other parts of the page, so they bend the
 page itself in Chromium and are frosted elsewhere. `js/liquid-glass.js`,
-`js/glass-page.js` and `css/liquid-glass.css` are copied from the spec
+`js/glass-page.js`, `js/glass-blobs.js` and `css/liquid-glass.css` are copied from the spec
 unchanged; `js/glass.js` says what is glass here. Graphics Low in Settings
 brings back the plain frosted glass.
 
